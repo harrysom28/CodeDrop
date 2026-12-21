@@ -15,6 +15,8 @@ export class ResolverUnavailableError extends Error {
 /** Turns a bookie's booking code into a normalised slip. */
 export interface CodeResolver {
   bookie: Bookie;
+  /** Where the lookup goes, e.g. "direct" or "managebetcodes". Several resolvers may serve one bookie. */
+  source?: string;
   resolve(code: string): Promise<Slip>;
 }
 

@@ -35,7 +35,7 @@ test('parses a SportyBet share response into a normalised slip', () => {
   const slip = parseSportyBetShare('3F8KQ2', sportyBody);
   assert.equal(slip.legs.length, 2);
   assert.deepEqual(slip.legs[0], {
-    eventId: 'sporty:sr:match:1',
+    eventId: 'fx:arsenal|brighton|2026-10-31',
     homeTeam: 'Arsenal',
     awayTeam: 'Brighton',
     league: 'Premier League',

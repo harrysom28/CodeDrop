@@ -1,11 +1,13 @@
 import type { Bookie, Slip } from '../types.js';
 import { CodeNotFoundError, ResolverUnavailableError, type CodeResolver } from './types.js';
+import { likelyBookies } from './guessBookie.js';
 
 /**
  * Wraps the per-bookie resolvers with:
- * - a cache (a code's contents never change, so each code is fetched once)
- * - a per-bookie minimum interval between requests, so we don't hammer bookie sites and get blocked
- * - "unknown bookie" handling: try each resolver in turn
+ * - a cache (a code's contents never change, so each code is looked up once)
+ * - a minimum interval between requests per resolver, so we don't hammer anyone and get blocked
+ * - several sources per bookie (e.g. SportyBet's own site first, Manage Bet Codes as fallback)
+ * - "unknown bookie" handling: try bookies in order of how likely the code shape is
  */
 
 export interface SlipCache {
@@ -32,8 +34,8 @@ export interface RegistryOptions {
 }
 
 export class ResolverRegistry {
-  private last = new Map<Bookie, number>();
-  private chains = new Map<Bookie, Promise<unknown>>();
+  private last = new Map<CodeResolver, number>();
+  private chains = new Map<CodeResolver, Promise<unknown>>();
   private minInterval: number;
   private now: () => number;
   private sleep: (ms: number) => Promise<void>;
@@ -49,51 +51,52 @@ export class ResolverRegistry {
   }
 
   supported(): Bookie[] {
-    return this.resolvers.map((r) => r.bookie);
+    return [...new Set(this.resolvers.map((r) => r.bookie))];
   }
 
   async resolve(code: string, bookie: Bookie | 'unknown'): Promise<Slip | null> {
-    const candidates = bookie === 'unknown' ? this.resolvers : this.resolvers.filter((r) => r.bookie === bookie);
+    const bookies = bookie === 'unknown' ? likelyBookies(code, this.supported()) : [bookie];
     let lastError: unknown;
-    for (const r of candidates) {
-      try {
-        const slip = await this.resolveWith(r, code);
-        if (slip) return slip;
-      } catch (err) {
-        // With an unknown bookie, one site being down shouldn't stop us trying the others.
-        if (bookie !== 'unknown') throw err;
-        lastError = err;
+
+    for (const b of bookies) {
+      const cached = await this.cache.get(b, code);
+      if (cached) return cached;
+      if (cached === null) continue; // already known not to exist on this bookie
+
+      let notFound = 0;
+      const sources = this.resolvers.filter((r) => r.bookie === b);
+      for (const r of sources) {
+        try {
+          const slip = await this.run(r, code);
+          await this.cache.set(b, code, slip);
+          return slip;
+        } catch (err) {
+          if (err instanceof CodeNotFoundError) {
+            notFound++;
+            continue;
+          }
+          // One source down shouldn't stop us trying the next source or bookie.
+          lastError = err instanceof ResolverUnavailableError ? err : new ResolverUnavailableError(b, (err as Error).message);
+        }
       }
+      // Only remember "missing" when every source for this bookie agreed.
+      if (sources.length && notFound === sources.length) await this.cache.set(b, code, null);
     }
     if (lastError) throw lastError;
     return null;
   }
 
-  private async resolveWith(r: CodeResolver, code: string): Promise<Slip | null> {
-    const cached = await this.cache.get(r.bookie, code);
-    if (cached !== undefined) return cached;
-
-    // Serialise requests per bookie so the rate limit holds under concurrency.
-    const prev = this.chains.get(r.bookie) ?? Promise.resolve();
+  /** Serialises requests per resolver so its rate limit holds under concurrency. */
+  private run(r: CodeResolver, code: string): Promise<Slip> {
+    const prev = this.chains.get(r) ?? Promise.resolve();
     const job = prev.then(async () => {
-      const last = this.last.get(r.bookie);
+      const last = this.last.get(r);
       const wait = last === undefined ? 0 : last + this.minInterval - this.now();
       if (wait > 0) await this.sleep(wait);
-      this.last.set(r.bookie, this.now());
-      try {
-        const slip = await r.resolve(code);
-        await this.cache.set(r.bookie, code, slip);
-        return slip;
-      } catch (err) {
-        if (err instanceof CodeNotFoundError) {
-          await this.cache.set(r.bookie, code, null);
-          return null;
-        }
-        if (err instanceof ResolverUnavailableError) throw err;
-        throw new ResolverUnavailableError(r.bookie, (err as Error).message);
-      }
+      this.last.set(r, this.now());
+      return r.resolve(code);
     });
-    this.chains.set(r.bookie, job.catch(() => undefined));
+    this.chains.set(r, job.catch(() => undefined));
     return job;
   }
 }

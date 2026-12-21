@@ -25,6 +25,15 @@ const Env = z.object({
   BETKING_SHARE_URL: z.string().optional(),
   MSPORT_SHARE_URL: z.string().optional(),
   BOOKIE_MIN_INTERVAL_MS: z.coerce.number().default(1500),
+  /**
+   * Manage Bet Codes API key (managebetcodes.app). When set, codes from every supported bookie are
+   * decoded through it; SportyBet still tries its own site first because that's free.
+   */
+  MBC_API_KEY: z.string().optional(),
+  MBC_BASE_URL: z.string().optional(),
+  /** Their start times have no timezone; we assume Lagos (UTC+1 = 60). */
+  MBC_TIME_OFFSET_MINUTES: z.coerce.number().default(60),
+  MBC_MIN_INTERVAL_MS: z.coerce.number().default(1100),
   /** Comma-separated bookies whose resolvers may run. Unverified ones stay off in production. */
   ENABLED_BOOKIES: z
     .string()
