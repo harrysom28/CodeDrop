@@ -1,10 +1,11 @@
 import cron from 'node-cron';
 import pino from 'pino';
 import { config } from './config.js';
-import { connectDb } from './db.js';
+import { connectDb, supabaseSpottedStore } from './db.js';
 import { runAnchoring } from './jobs/anchor.js';
 import { runSettlement } from './jobs/settle.js';
 import { purgeDeletedLogins } from './services/account.js';
+import { createDecoder, purgeFoundCodes } from './services/codeQueue.js';
 import { snapshotOpenPickOdds } from './services/oddsSnapshots.js';
 import { buildResultsProvider } from './services/results/index.js';
 import { buildRegistry } from './services/resolvers.js';
@@ -12,7 +13,7 @@ import { settleEscrowMonth } from './services/subscriptions.js';
 import { getSupabase, unwrap } from './supabase.js';
 
 /**
- * Background worker: settlement every 10 minutes, odds snapshots every 15.
+ * Background worker: decodes saved codes continuously, settles every 10 minutes, snapshots odds every 15.
  * Includes overlap guards so slow runs never stack concurrently.
  */
 const log = pino({ name: 'worker' });
@@ -56,6 +57,8 @@ cron.schedule('*/10 * * * *', () =>
   }),
 );
 
+cron.schedule('40 * * * *', () => guarded('found_codes_purge', () => purgeFoundCodes()));
+
 cron.schedule('20 * * * *', () =>
   guarded('deleted_logins', async () => {
     const out = await purgeDeletedLogins();
@@ -85,5 +88,18 @@ cron.schedule('5 0 * * *', () =>
     }
   }),
 );
+
+const decode = createDecoder({ resolver: registry, store: supabaseSpottedStore() });
+/** Not a cron job: a slow batch simply delays the next one. */
+async function decodeLoop() {
+  try {
+    const out = await decode();
+    if (Object.keys(out).length) log.info(out, 'codes decoded');
+  } catch (err) {
+    log.error({ err }, 'decoding failed');
+  }
+  setTimeout(() => void decodeLoop(), 15_000);
+}
+void decodeLoop();
 
 log.info('cron schedules armed');

@@ -12,6 +12,9 @@ export class ResolverUnavailableError extends Error {
   }
 }
 
+/** The bookie answered, but with a slip we can't track. A retry gives the same answer and may cost a credit. */
+export class SlipUnreadableError extends ResolverUnavailableError {}
+
 /** Turns a bookie's booking code into a normalised slip. */
 export interface CodeResolver {
   bookie: Bookie;

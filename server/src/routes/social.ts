@@ -212,6 +212,7 @@ export function socialRouter() {
       'opt-out channel',
     );
     const handle = `@${username}`;
+    unwrap(await sb.from('found_codes').delete().eq('source', 'telegram').eq('channel', handle), 'opt-out waiting codes');
     const affected = await fetchAll(
       (from, to) =>
         sb.from('spotted_sightings').select('spotted_slip_id').eq('channel', handle).order('id').range(from, to),

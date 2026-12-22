@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { fixtureKey, splitMatch } from '../fixtureKey.js';
 import type { Bookie, Leg, Slip } from '../types.js';
-import { CodeNotFoundError, ResolverUnavailableError, type CodeResolver, type FetchLike } from './types.js';
+import { CodeNotFoundError, ResolverUnavailableError, SlipUnreadableError, type CodeResolver, type FetchLike } from './types.js';
 
 /**
  * Booking-code lookup for every major Nigerian bookie through Manage Bet Codes
@@ -94,7 +94,7 @@ export function parseStartTime(raw: string | number | null | undefined, now: Dat
 export function parseMbcView(bookie: Bookie, code: string, body: unknown, now = new Date(), offsetMinutes = 60): Slip {
   const parsed = ViewResponse.safeParse(body);
   if (!parsed.success) {
-    throw new ResolverUnavailableError(bookie, `unexpected Manage Bet Codes response: ${parsed.error.issues[0]?.message}`);
+    throw new SlipUnreadableError(bookie, `unexpected Manage Bet Codes response: ${parsed.error.issues[0]?.message}`);
   }
   const legs: Leg[] = [];
   for (const s of parsed.data.selections) {
@@ -110,7 +110,7 @@ export function parseMbcView(bookie: Bookie, code: string, body: unknown, now = 
     const odds = Number(s.odds);
     // Skip legs we can't place on a fixture or price; a slip with unusable legs isn't trackable.
     if (!teams || !kickoff || !Number.isFinite(odds) || odds <= 1) {
-      throw new ResolverUnavailableError(bookie, `unusable selection in ${code}: ${JSON.stringify(s).slice(0, 160)}`);
+      throw new SlipUnreadableError(bookie, `unusable selection in ${code}: ${JSON.stringify(s).slice(0, 160)}`);
     }
     legs.push({
       eventId: fixtureKey(teams.homeTeam, teams.awayTeam, kickoff),

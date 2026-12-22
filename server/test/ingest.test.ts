@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseSportyBetShare, sportyBetResolver } from '../src/core/bookies/sportybet.js';
 import { memoryCache, ResolverRegistry } from '../src/core/bookies/registry.js';
 import { CodeNotFoundError, ResolverUnavailableError, type CodeResolver } from '../src/core/bookies/types.js';
-import { ingestPost, memorySpottedStore } from '../src/services/ingest.js';
+import { decodeFound, foundCodes, memorySpottedStore, type IncomingPost } from '../src/services/ingest.js';
 import type { Slip } from '../src/core/types.js';
 
 const KO = Date.parse('2026-10-31T15:00:00Z');
@@ -83,6 +83,12 @@ test('unknown bookie tries each resolver and skips one that is down', async () =
 
 function fakeResolver(slips: Record<string, Slip>) {
   return { resolve: async (code: string) => slips[code] ?? null };
+}
+
+async function ingestPost(post: IncomingPost, deps: Parameters<typeof decodeFound>[1]) {
+  const out = [];
+  for (const found of foundCodes(post)) out.push(await decodeFound(found, deps));
+  return out;
 }
 
 test('ingest: new slip, duplicate from another channel, late post, missing code', async () => {

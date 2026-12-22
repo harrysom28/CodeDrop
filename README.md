@@ -31,7 +31,10 @@ npm run dev                   # API on :4000
 3. `npm run telegram:login` → put the printed session in `TELEGRAM_SESSION`.
 4. Add channels: `POST /admin/channels {"usernames": ["@channel1", ...]}` (admin user).
 5. `npm run telegram:join` a few times a day. It joins at most 10 per run, slowly, to avoid Telegram limits.
-6. `npm run telegram:listen` runs forever under pm2 or Docker on the server.
+6. `npm run telegram:listen` runs forever under pm2 or Docker on the server. It only saves codes, to `found_codes`.
+7. `npm run worker` decodes them. Run exactly one worker.
+
+Saved codes are retried for 24 hours if a bookie or Manage Bet Codes is down. After downtime the listener reads back up to 24 hours of missed posts. To see where codes end up: `select bookie, status, count(*) from found_codes group by 1, 2;`
 
 Only public channels are read. Owners can be removed with `POST /channels/:username/opt-out`.
 
