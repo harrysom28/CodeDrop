@@ -28,6 +28,29 @@ export interface TipsterScore {
   picksToRank: number;
 }
 
+/** A settled record already added up, e.g. by the database. */
+export interface RecordTotals {
+  settled: number;
+  staked: number;
+  profit: number;
+  avgClv?: number;
+  maxDrawdown: number;
+}
+
+export function scoreTotals(tipsterId: string, t: RecordTotals): TipsterScore {
+  return {
+    tipsterId,
+    settled: t.settled,
+    profitUnits: r(t.profit),
+    roi: t.staked ? r(t.profit / t.staked, 4) : 0,
+    adjustedRoi: r(t.profit / (t.staked + PRIOR_STAKE_UNITS), 4),
+    avgClv: t.avgClv === undefined ? undefined : r(t.avgClv, 4),
+    maxDrawdownUnits: r(t.maxDrawdown),
+    ranked: t.settled >= MIN_SETTLED_PICKS,
+    picksToRank: Math.max(0, MIN_SETTLED_PICKS - t.settled),
+  };
+}
+
 export function scoreTipster(tipsterId: string, picks: SettledPickStat[]): TipsterScore {
   const staked = sum(picks.map((p) => p.stakeUnits));
   const profit = sum(picks.map((p) => p.profitUnits));
@@ -42,20 +65,16 @@ export function scoreTipster(tipsterId: string, picks: SettledPickStat[]): Tipst
     maxDd = Math.max(maxDd, peak - running);
   }
 
-  return {
-    tipsterId,
+  return scoreTotals(tipsterId, {
     settled: picks.length,
-    profitUnits: r(profit),
-    roi: staked ? r(profit / staked, 4) : 0,
-    adjustedRoi: r(profit / (staked + PRIOR_STAKE_UNITS), 4),
-    avgClv: clvs.length ? r(sum(clvs) / clvs.length, 4) : undefined,
-    maxDrawdownUnits: r(maxDd),
-    ranked: picks.length >= MIN_SETTLED_PICKS,
-    picksToRank: Math.max(0, MIN_SETTLED_PICKS - picks.length),
-  };
+    staked,
+    profit,
+    avgClv: clvs.length ? sum(clvs) / clvs.length : undefined,
+    maxDrawdown: maxDd,
+  });
 }
 
-export function rankTipsters(scores: TipsterScore[]): Array<TipsterScore & { rank: number }> {
+export function rankTipsters<T extends TipsterScore>(scores: T[]): Array<T & { rank: number }> {
   return scores
     .filter((s) => s.ranked)
     .sort((a, b) => b.adjustedRoi - a.adjustedRoi || (b.avgClv ?? -1) - (a.avgClv ?? -1))

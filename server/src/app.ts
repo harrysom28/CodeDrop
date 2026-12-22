@@ -7,6 +7,7 @@ import { ZodError } from 'zod';
 import { config } from './config.js';
 import { HttpError } from './errors.js';
 import { authenticate } from './middleware/auth.js';
+import { accountPageRouter } from './routes/accountPage.js';
 import { adminRouter } from './routes/admin.js';
 import { betsRouter } from './routes/bets.js';
 import { convertRouter } from './routes/convert.js';
@@ -89,6 +90,7 @@ export function createApp(deps: { registry: ResolverRegistry }) {
     });
   });
 
+  app.use(accountPageRouter());
   app.use(meRouter());
   app.use(notificationsRouter());
   app.use(betsRouter(deps.registry));

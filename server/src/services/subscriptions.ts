@@ -2,7 +2,6 @@ import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { mapSpendLimit, mapSubscription } from '../mappers.js';
 import { getSupabase, unwrap } from '../supabase.js';
-import { escrowAccount, transfer, userAccount } from './ledger.js';
 
 /** Check whether a viewer currently has an active subscription to a tipster. */
 export async function hasActiveSubscription(
@@ -54,43 +53,22 @@ export async function subscribeToTipster(input: {
 }) {
   if (!config.SUBSCRIPTIONS_ENABLED) throw new HttpError(403, 'Subscriptions are disabled');
   if (input.subscriberId === input.tipsterId) throw new HttpError(400, "Can't subscribe to yourself");
-  await assertWithinSpendLimit(input.subscriberId, input.amountNaira, input.now);
 
-  const now = input.now ?? new Date();
-  const periodEnd = new Date(now);
-  periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
-
-  const sub = unwrap(
-    await getSupabase()
-      .from('subscriptions')
-      .insert({
-        subscriber_id: input.subscriberId,
-        tipster_id: input.tipsterId,
-        amount_naira: input.amountNaira,
-        period_start: now.toISOString(),
-        period_end: periodEnd.toISOString(),
-        status: 'escrow',
-      })
-      .select('*')
-      .single(),
-    'subscriptions create',
-  );
-
-  try {
-    await transfer({
-      from: userAccount(input.subscriberId),
-      to: escrowAccount(String(sub.id)),
-      amount: input.amountNaira,
-      ref: `subscribe:${sub.id}`,
-      idempotencyKey: `subscribe:${sub.id}`,
-    });
-  } catch (err) {
-    // Roll back the subscription row if the balance check failed.
-    await getSupabase().from('subscriptions').delete().eq('id', sub.id);
-    throw err;
+  // One transaction: spend limit, subscription row and payment all succeed or none do.
+  const { data, error } = await getSupabase().rpc('subscribe_to_tipster', {
+    p_subscriber_id: input.subscriberId,
+    p_tipster_id: input.tipsterId,
+    p_amount: input.amountNaira,
+    p_now: (input.now ?? new Date()).toISOString(),
+  });
+  if (error) {
+    if (error.code === 'P0001') throw new HttpError(400, 'Tipster must be ID verified to charge');
+    if (error.code === 'P0002') throw new HttpError(402, 'Insufficient balance');
+    if (error.code === 'P0004') throw new HttpError(409, 'You already subscribe to this tipster');
+    if (error.code === 'P0005') throw new HttpError(403, 'Weekly spend limit reached');
+    throw new Error(`subscribe_to_tipster: ${error.message}`);
   }
-
-  return mapSubscription(sub as Record<string, unknown>);
+  return mapSubscription((data as Array<Record<string, unknown>>)[0]!);
 }
 
 async function getOrCreateLimit(userId: string) {
@@ -106,46 +84,6 @@ async function getOrCreateLimit(userId: string) {
     );
   }
   return row as Record<string, unknown>;
-}
-
-export async function assertWithinSpendLimit(userId: string, amount: number, now = new Date()) {
-  const sb = getSupabase();
-  let limit = await getOrCreateLimit(userId);
-  if (
-    limit.pending_limit_naira != null &&
-    limit.pending_limit_effective_at &&
-    new Date(String(limit.pending_limit_effective_at)) <= now
-  ) {
-    limit = unwrap(
-      await sb
-        .from('spend_limits')
-        .update({
-          weekly_limit_naira: Number(limit.pending_limit_naira),
-          pending_limit_naira: null,
-          pending_limit_effective_at: null,
-        })
-        .eq('user_id', userId)
-        .select('*')
-        .single(),
-      'spend_limits apply pending',
-    ) as Record<string, unknown>;
-  }
-
-  const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-  const rows = unwrap(
-    await sb
-      .from('ledger_entries')
-      .select('debit')
-      .eq('account', userAccount(userId))
-      .gt('debit', 0)
-      .gte('created_at', weekAgo)
-      .like('ref', 'subscribe:%'),
-    'ledger_entries weekly spend',
-  );
-  const weekSpend = (rows ?? []).reduce((s, r) => s + Number(r.debit ?? 0), 0);
-  if (weekSpend + amount > Number(limit.weekly_limit_naira)) {
-    throw new HttpError(403, 'Weekly spend limit reached');
-  }
 }
 
 export async function setSpendLimit(userId: string, weeklyLimitNaira: number, now = new Date()) {

@@ -6,7 +6,7 @@ Items that need a credential, a human decision, or a captured response before th
 - [x] Project created: `codedrop` (`dlorvogeabmpqaevcngp`, `eu-west-2`, `https://dlorvogeabmpqaevcngp.supabase.co`).
 - [x] Initial schema, RLS, atomic RPCs, and Realtime publication applied (the two 20261221 migrations).
 - [ ] Copy the **Secret key** (`sb_secret_...`) from Supabase Dashboard → Settings → API Keys into `server/.env` as `SUPABASE_SECRET_KEY` (never commit it).
-- [ ] Apply `supabase/migrations/20261222120000_email_auth_and_atomic_ops.sql` (SQL Editor or `supabase db push`). The server needs it.
+- [ ] Apply, in this order, `supabase/migrations/20261222120000_email_auth_and_atomic_ops.sql` and `20261222130000_account_deletion_totals_subscribe.sql` (SQL Editor or `supabase db push`). The server needs both.
 - [ ] Email sign-in: set the two email templates and custom SMTP, as described in `supabase/README.md`, then flip `AUTH_MODE=supabase` and `EXPO_PUBLIC_AUTH_MODE=supabase`.
 - [ ] Optional: enable Google (and Apple, for iOS) in Supabase Auth, then set `EXPO_PUBLIC_AUTH_PROVIDERS`.
 - [ ] Decide whether anything in the old Mongo database (channels, users) needs copying over. There is no import script.
@@ -21,7 +21,7 @@ Items that need a credential, a human decision, or a captured response before th
 
 ## Payments / subscriptions
 - [ ] Paystack secret + webhook secret (`rawBody` HMAC verification is now wired).
-- [ ] Paystack transfer recipient + account-name resolution for withdrawals.
+- [ ] Paystack transfer recipient + account-name resolution for withdrawals. Until this works, anyone with a wallet balance can't delete their account, so build it before taking payments.
 - [ ] **Legal review of tipster subscriptions** before `SUBSCRIPTIONS_ENABLED=true`.
 
 ## ID verification

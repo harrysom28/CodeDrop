@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { config } from '../src/config.js';
 import { balanceOf, escrowAccount, postEntry, tipsterAccount, transfer, userAccount } from '../src/services/ledger.js';
-import { settleEscrowMonth } from '../src/services/subscriptions.js';
+import { settleEscrowMonth, setSpendLimit, subscribeToTipster } from '../src/services/subscriptions.js';
 import { clearDb, createUser, sql, startTestDb, stopTestDb } from './helpers/db.js';
 
 before(startTestDb);
 after(stopTestDb);
 beforeEach(clearDb);
+after(() => {
+  config.SUBSCRIPTIONS_ENABLED = false;
+});
 
 const AFTER_PERIOD = new Date('2026-10-01');
 const FEE = Math.floor((10_000 * config.PLATFORM_FEE_BPS) / 10_000);
@@ -88,4 +91,63 @@ test('escrow: two workers at once pay out once', async () => {
 test('escrow: an unfinished period is refused', async () => {
   const { subId } = await fundedEscrow(5);
   await assert.rejects(settleEscrowMonth(subId, new Date('2026-09-15')), /Period not finished/);
+});
+
+async function subscriberWith(balance: number) {
+  config.SUBSCRIPTIONS_ENABLED = true;
+  const subscriber = (await createUser()).id;
+  const tipster = (await createUser({ id_verified: true })).id;
+  if (balance) await postEntry({ account: userAccount(subscriber), credit: balance, ref: 'fund' });
+  return { subscriberId: subscriber, tipsterId: tipster };
+}
+const subscriptions = async () => (await sql('select * from subscriptions')).length;
+
+test('subscribe: takes the money and opens the subscription together', async () => {
+  const who = await subscriberWith(3000);
+  const sub = await subscribeToTipster({ ...who, amountNaira: 2000 });
+  assert.equal(sub.status, 'escrow');
+  assert.equal(await balanceOf(userAccount(who.subscriberId)), 1000);
+  assert.equal(await balanceOf(escrowAccount(sub.id)), 2000);
+});
+
+test('subscribe: any failure leaves no subscription and no charge', async () => {
+  const poor = await subscriberWith(100);
+  await assert.rejects(subscribeToTipster({ ...poor, amountNaira: 2000 }), /Insufficient balance/);
+  assert.equal(await subscriptions(), 0);
+
+  const who = await subscriberWith(3000);
+  await sql(`alter table ledger_entries add constraint block_escrow check (account not like 'escrow:%')`);
+  try {
+    await assert.rejects(subscribeToTipster({ ...who, amountNaira: 2000 }), /block_escrow/);
+  } finally {
+    await sql('alter table ledger_entries drop constraint block_escrow');
+  }
+  assert.equal(await subscriptions(), 0);
+  assert.equal(await balanceOf(userAccount(who.subscriberId)), 3000);
+});
+
+test('subscribe: a double tap charges once', async () => {
+  const who = await subscriberWith(10_000);
+  const runs = await Promise.allSettled([1, 2, 3].map(() => subscribeToTipster({ ...who, amountNaira: 2000 })));
+  assert.equal(runs.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(await balanceOf(userAccount(who.subscriberId)), 8000);
+});
+
+test('subscribe: the weekly limit holds even for simultaneous purchases', async () => {
+  const who = await subscriberWith(10_000);
+  const other = (await createUser({ id_verified: true })).id;
+  await setSpendLimit(who.subscriberId, 3000);
+  const runs = await Promise.allSettled([
+    subscribeToTipster({ ...who, amountNaira: 2000 }),
+    subscribeToTipster({ ...who, tipsterId: other, amountNaira: 2000 }),
+  ]);
+  assert.equal(runs.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.match(String((runs.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason), /Weekly spend limit/);
+});
+
+test('subscribe: a raised limit applies only after its waiting period', async () => {
+  const who = await subscriberWith(100_000);
+  await setSpendLimit(who.subscriberId, 60_000);
+  await assert.rejects(subscribeToTipster({ ...who, amountNaira: 55_000 }), /Weekly spend limit/);
+  await subscribeToTipster({ ...who, amountNaira: 55_000, now: new Date(Date.now() + 25 * 3600_000) });
 });

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { scoreTipster } from '../core/ranking.js';
+import { scoreTotals } from '../core/ranking.js';
 import { HttpError } from '../errors.js';
 import { getSupabase, unwrap } from '../supabase.js';
 
@@ -90,39 +90,18 @@ export async function completeClaim(
 
 export async function channelRecordFor(username: string) {
   const handle = `@${username.replace(/^@/, '').toLowerCase()}`;
-  const sb = getSupabase();
-  const rows = unwrap(
-    await sb
-      .from('spotted_sightings')
-      .select('spotted_slip_id, spotted_slips!inner(result, total_odds)')
-      .eq('channel', handle)
-      .in('spotted_slips.result', ['won', 'lost']),
-    'channel record query',
-  ) as Array<{
-    spotted_slip_id: string;
-    spotted_slips: { result: string; total_odds: number } | { result: string; total_odds: number }[];
+  const [t] = unwrap(await getSupabase().rpc('channel_totals', { p_channel: handle }), 'channel_totals') as Array<{
+    settled: number;
+    won: number;
+    profit: number;
+    max_drawdown: number;
   }>;
-
-  const seen = new Set<string>();
-  const slips: Array<{ result: string; totalOdds: number }> = [];
-  for (const r of rows ?? []) {
-    if (seen.has(r.spotted_slip_id)) continue;
-    seen.add(r.spotted_slip_id);
-    const s = Array.isArray(r.spotted_slips) ? r.spotted_slips[0] : r.spotted_slips;
-    if (s) slips.push({ result: s.result, totalOdds: Number(s.total_odds) });
-  }
-
-  const stats = slips.map((s) => ({
-    stakeUnits: 1,
-    profitUnits: s.result === 'won' ? s.totalOdds - 1 : -1,
-  }));
-  const score = scoreTipster(handle, stats);
-  const hits = slips.filter((s) => s.result === 'won').length;
+  const settled = t?.settled ?? 0;
   return {
     channel: handle,
     label: 'Spotted history',
     note: 'Spotted history is kept separate from locked picks and never mixed into leaderboard ranking.',
-    ...score,
-    hitRate: slips.length ? hits / slips.length : null,
+    ...scoreTotals(handle, { settled, staked: settled, profit: t?.profit ?? 0, maxDrawdown: t?.max_drawdown ?? 0 }),
+    hitRate: t && settled ? t.won / settled : null,
   };
 }

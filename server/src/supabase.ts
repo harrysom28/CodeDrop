@@ -65,3 +65,21 @@ export function unwrapOne<T extends Record<string, unknown>>(
   if (res.data == null) throw new Error(`${context}: expected row but got none`);
   return res.data as T;
 }
+
+const PAGE = 1000;
+
+/**
+ * Load every row of a query. Supabase returns at most 1,000 rows per request by default and says
+ * nothing about the rest. `page` must apply a stable order and `.range(from, to)`.
+ */
+export async function fetchAll<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  context: string,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (;;) {
+    const rows = unwrap(await page(all.length, all.length + PAGE - 1), context) ?? [];
+    all.push(...rows);
+    if (rows.length < PAGE) return all;
+  }
+}

@@ -70,6 +70,7 @@ export default function RootLayout() {
           <Stack.Screen name="badge" options={{ title: 'Verification' }} />
           <Stack.Screen name="limits" options={{ title: 'Limits & take a break' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
           <Stack.Screen name="room/[id]" options={{ title: 'Room' }} />
           <Stack.Screen name="proof/[id]" options={{ title: 'Proof' }} />
         </Stack>

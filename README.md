@@ -46,6 +46,8 @@ Auth: `AUTH_MODE=dev` → send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` �
 | GET | `/me` | Current user profile |
 | POST | `/me/onboarding` | `{over18Confirmed: true, favouriteClubs, mainBookie, unitNaira}` |
 | PATCH | `/me` | `{handle?, displayName?}` — handle is unique `[a-z0-9_]{3,20}` |
+| DELETE | `/me` | Delete the account: erases personal data and login, keeps locked picks without a name |
+| GET | `/account/delete` | Public web page to delete an account without the app |
 | POST | `/convert` | `{code, from, to}` — resolve slip; per-leg availability on target (auth required) |
 | POST | `/me/bets` | Track a bet by code `{code, bookie, stakeNaira, source}` |
 | GET | `/me/bets?status=open\|settled` | User bet list |

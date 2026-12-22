@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { BOOKIES } from '../core/types.js';
 import { HttpError } from '../errors.js';
 import { requireUser } from '../middleware/auth.js';
+import { deleteAccount } from '../services/account.js';
 import { assertValidHandle, normalizeHandle, presentUser, type DbUserRow } from '../services/users.js';
 import { getSupabase, unwrap } from '../supabase.js';
 
@@ -48,8 +49,13 @@ export function meRouter() {
 
   r.get('/me', requireUser, async (req, res) => {
     const user = unwrap(await getSupabase().from('users').select('*').eq('id', req.userId!).maybeSingle(), 'me get');
-    if (!user) throw new HttpError(404, 'User not found');
+    if (!user || user.deleted_at) throw new HttpError(404, 'User not found');
     res.json(presentUser(user as DbUserRow));
+  });
+
+  r.delete('/me', requireUser, async (req, res) => {
+    await deleteAccount(req.userId!);
+    res.status(204).end();
   });
 
   r.post('/me/onboarding', requireUser, async (req, res) => {

@@ -125,6 +125,12 @@ export async function createAuthUser(): Promise<string> {
   return row!.id;
 }
 
+let authOutage = false;
+/** Make Supabase Auth's admin API fail, as in an outage. */
+export function setAuthOutage(down: boolean) {
+  authOutage = down;
+}
+
 // ── PostgREST stand-in ───────────────────────────────────────────────────────
 
 const ident = (name: string) => {
@@ -132,7 +138,9 @@ const ident = (name: string) => {
   return `"${name}"`;
 };
 const OPS: Record<string, string> = { eq: '=', neq: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=', like: 'like' };
-const RESERVED = new Set(['select', 'order', 'limit', 'on_conflict', 'columns']);
+/** Supabase's default cap on rows per response, which it applies silently. */
+const MAX_ROWS = 1000;
+const RESERVED = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns']);
 
 async function asRole<T>(role: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await db().connect();
@@ -188,6 +196,14 @@ const postgrest: typeof fetch = async (input, init) => {
       headers: { 'content-type': 'application/json', ...extra },
     });
 
+  const authUser = /^\/auth\/v1\/admin\/users\/([0-9a-f-]+)$/.exec(url.pathname)?.[1];
+  if (authUser && (method === 'GET' || method === 'DELETE')) {
+    if (authOutage) return reply(500, { code: 'unexpected_failure', msg: 'outage' });
+    const action = method === 'GET' ? 'select id from auth.users where id = $1' : 'delete from auth.users where id = $1 returning id';
+    const [user] = await sql(action, [authUser]);
+    return user ? reply(200, user) : reply(404, { code: 'user_not_found', msg: 'User not found' });
+  }
+
   const path = url.pathname.replace('/rest/v1/', '');
   try {
     if (path.startsWith('rpc/')) {
@@ -201,7 +217,7 @@ const postgrest: typeof fetch = async (input, init) => {
       );
       const out = await asRole('service_role', async (c) =>
         meta?.proretset
-          ? (await c.query(`select coalesce(json_agg(r), '[]') as out from ${call} r`, values)).rows[0].out
+          ? (await c.query(`select coalesce(json_agg(r), '[]') as out from (select * from ${call} limit ${MAX_ROWS}) r`, values)).rows[0].out
           : (await c.query(`select to_json(${call}) as out`, values)).rows[0].out,
       );
       return reply(200, out);
@@ -217,7 +233,8 @@ const postgrest: typeof fetch = async (input, init) => {
         .map((o) => `${ident(o.split('.')[0]!)} ${o.includes('.desc') ? 'desc' : 'asc'}`);
       text = `select ${columns(q.get('select'))} from ${table}${where(q, params)}`;
       if (order.length) text += ` order by ${order}`;
-      if (q.get('limit')) text += ` limit ${Number(q.get('limit'))}`;
+      if (method === 'GET') text += ` limit ${Math.min(Number(q.get('limit') ?? MAX_ROWS), MAX_ROWS)}`;
+      if (q.get('offset')) text += ` offset ${Number(q.get('offset'))}`;
     } else if (method === 'POST') {
       const rows = Array.isArray(body) ? body : [body];
       const cols = [...new Set(rows.flatMap((r: object) => Object.keys(r)))].map(ident);

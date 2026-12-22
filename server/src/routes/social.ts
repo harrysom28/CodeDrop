@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { rankTipsters, scoreTipster, type SettledPickStat } from '../core/ranking.js';
+import { MIN_SETTLED_PICKS, PRIOR_STAKE_UNITS, rankTipsters, scoreTotals } from '../core/ranking.js';
 import { HttpError } from '../errors.js';
 import { requireAdmin, requireUser } from '../middleware/auth.js';
 import { channelRecordFor, startChannelClaim } from '../services/claim.js';
 import { annotate, consistentFeed, rankFeed } from '../core/quality.js';
 import { pickCandidates, recentWinners, spottedCandidates } from '../services/feed.js';
 import { presentUser, type DbUserRow } from '../services/users.js';
-import { getSupabase, isUuid, unwrap } from '../supabase.js';
+import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
 
 function uuidParam(v: unknown, what: string): string {
   if (!isUuid(v)) throw new HttpError(404, `${what} not found`);
@@ -20,29 +20,37 @@ function usernameParam(v: unknown): string {
   return v.replace(/^@/, '').toLowerCase();
 }
 
-async function tipsterStatsFromDb(opts: { sinceIso?: string; tipsterId?: string; verifiedOnly?: boolean }) {
-  let query = getSupabase()
-    .from('picks')
-    .select('tipster_id, stake_units, profit_units, clv')
-    .in('result', ['won', 'lost', 'void'])
-    .order('settled_at', { ascending: true });
-  if (opts.sinceIso) query = query.gte('settled_at', opts.sinceIso);
-  if (opts.tipsterId) query = query.eq('tipster_id', opts.tipsterId);
-  if (opts.verifiedOnly) query = query.eq('source_verified', true);
-
-  const rows = unwrap(await query, 'tipsterStatsFromDb') ?? [];
-  const grouped = new Map<string, SettledPickStat[]>();
-  for (const r of rows) {
-    const id = String(r.tipster_id);
-    const list = grouped.get(id) ?? [];
-    list.push({
-      stakeUnits: Number(r.stake_units),
-      profitUnits: Number(r.profit_units ?? 0),
-      clv: r.clv != null ? Number(r.clv) : undefined,
-    });
-    grouped.set(id, list);
-  }
-  return [...grouped.entries()].map(([id, picks]) => scoreTipster(id, picks));
+/** Only source-verified (bookie-resolved) picks count toward a tipster's official record. */
+async function tipsterScores(opts: { since?: string; tipsterId?: string; leaderboard?: boolean }) {
+  const rows = unwrap(
+    await getSupabase().rpc('tipster_totals', {
+      p_since: opts.since ?? null,
+      p_tipster_id: opts.tipsterId ?? null,
+      p_id_verified_only: Boolean(opts.leaderboard),
+      p_min_settled: opts.leaderboard ? MIN_SETTLED_PICKS : 1,
+      p_prior_stake: PRIOR_STAKE_UNITS,
+    }),
+    'tipster_totals',
+  ) as Array<{
+    tipster_id: string;
+    handle: string | null;
+    display_name: string | null;
+    settled: number;
+    staked: number;
+    profit: number;
+    avg_clv: number | null;
+    max_drawdown: number;
+  }>;
+  return rows.map((t) => ({
+    ...scoreTotals(t.tipster_id, {
+      settled: t.settled,
+      staked: t.staked,
+      profit: t.profit,
+      avgClv: t.avg_clv ?? undefined,
+      maxDrawdown: t.max_drawdown,
+    }),
+    tipster: { _id: t.tipster_id, id: t.tipster_id, handle: t.handle, displayName: t.display_name },
+  }));
 }
 
 export function socialRouter() {
@@ -118,27 +126,17 @@ export function socialRouter() {
 
   r.get('/leaderboard', async (req, res) => {
     const days = z.coerce.number().int().min(7).max(365).optional().parse(req.query.days);
-    const sinceIso = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined;
-    const verified = unwrap(
-      await getSupabase().from('users').select('id, handle, display_name').eq('id_verified', true),
-      'leaderboard verified users',
-    );
-    const byId = new Map(
-      (verified ?? []).map((u) => [String(u.id), { _id: u.id, id: u.id, handle: u.handle, displayName: u.display_name }]),
-    );
-    // Only source-verified (bookie-resolved) picks count toward official rankings.
-    const scores = (await tipsterStatsFromDb({ sinceIso, verifiedOnly: true })).filter((s) => byId.has(s.tipsterId));
-    const ranked = rankTipsters(scores).map((s) => ({ ...s, tipster: byId.get(s.tipsterId) }));
-    res.json({ items: ranked });
+    const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined;
+    res.json({ items: rankTipsters(await tipsterScores({ since, leaderboard: true })) });
   });
 
   r.get('/tipsters/:id', async (req, res) => {
     const id = uuidParam(req.params.id, 'Tipster');
     const sb = getSupabase();
     const user = unwrap(await sb.from('users').select('*').eq('id', id).maybeSingle(), 'tipsters get');
-    if (!user) throw new HttpError(404, 'Tipster not found');
-    const [[score], followersRes, followCheck] = await Promise.all([
-      tipsterStatsFromDb({ tipsterId: id, verifiedOnly: true }),
+    if (!user || user.deleted_at) throw new HttpError(404, 'Tipster not found');
+    const [[scored], followersRes, followCheck] = await Promise.all([
+      tipsterScores({ tipsterId: id }),
       sb.from('follows').select('follower_id', { count: 'exact', head: true }).eq('tipster_id', id),
       req.userId
         ? sb.from('follows').select('follower_id').eq('follower_id', req.userId).eq('tipster_id', id).maybeSingle()
@@ -148,9 +146,11 @@ export function socialRouter() {
     const { phone: _phone, email: _email, ...publicTipster } = safeUser;
     void _phone;
     void _email;
+    const { tipster: _tipster, ...score } = scored ?? {};
+    void _tipster;
     res.json({
       tipster: publicTipster,
-      score: score ?? null,
+      score: scored ? score : null,
       followers: followersRes.count ?? 0,
       isFollowing: Boolean(followCheck.data),
     });
@@ -212,16 +212,21 @@ export function socialRouter() {
       'opt-out channel',
     );
     const handle = `@${username}`;
-    const { data: affected } = await sb.from('spotted_sightings').select('spotted_slip_id').eq('channel', handle);
-    await sb.from('spotted_sightings').delete().eq('channel', handle);
-    const slipIds = [...new Set((affected ?? []).map((a) => String(a.spotted_slip_id)))];
+    const affected = await fetchAll(
+      (from, to) =>
+        sb.from('spotted_sightings').select('spotted_slip_id').eq('channel', handle).order('id').range(from, to),
+      'opt-out sightings',
+    );
+    unwrap(await sb.from('spotted_sightings').delete().eq('channel', handle), 'opt-out sightings delete');
+    const slipIds = [...new Set(affected.map((a) => String(a.spotted_slip_id)))];
     for (const sid of slipIds) {
-      const { count } = await sb
+      const { count, error } = await sb
         .from('spotted_sightings')
         .select('id', { count: 'exact', head: true })
         .eq('spotted_slip_id', sid);
-      if ((count ?? 0) === 0) {
-        await sb.from('spotted_slips').delete().eq('id', sid);
+      if (error) throw new Error(`opt-out sightings count: ${error.message}`);
+      if (count === 0) {
+        unwrap(await sb.from('spotted_slips').delete().eq('id', sid), 'opt-out slip delete');
       }
     }
     res.status(204).end();

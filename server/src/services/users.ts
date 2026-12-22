@@ -26,6 +26,7 @@ export interface DbUserRow {
   onboarded_at: string | null;
   expo_push_tokens: string[] | null;
   push_prefs: Record<string, boolean | number> | null;
+  deleted_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -36,7 +37,7 @@ export function normalizeEmail(raw: string): string {
 
 async function findByAuthUid(authUid: string) {
   return unwrap(
-    await getSupabase().from('users').select('id, email').eq('auth_uid', authUid).maybeSingle(),
+    await getSupabase().from('users').select('id, email, deleted_at').eq('auth_uid', authUid).maybeSingle(),
     'users lookup by auth_uid',
   );
 }
@@ -48,6 +49,7 @@ export async function upsertSupabaseUser(identity: AuthIdentity): Promise<string
 
   const byAuth = await findByAuthUid(identity.authUid);
   if (byAuth) {
+    if (byAuth.deleted_at) throw new HttpError(401, 'This account was deleted');
     if (email && byAuth.email !== email) {
       unwrap(await sb.from('users').update({ email }).eq('id', byAuth.id), 'users email sync');
     }
@@ -78,6 +80,8 @@ export async function upsertSupabaseUser(identity: AuthIdentity): Promise<string
     // Two first requests can race; the loser uses the row the winner created.
     const winner = error.code === '23505' ? await findByAuthUid(identity.authUid) : null;
     if (winner) return winner.id as string;
+    // The login was deleted while this request was in flight.
+    if (error.code === '23503') throw new HttpError(401, 'Invalid or expired token');
     throw new Error(`users create: ${error.message}`);
   }
   return data.id as string;

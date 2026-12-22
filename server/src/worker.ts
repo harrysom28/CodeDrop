@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { connectDb } from './db.js';
 import { runAnchoring } from './jobs/anchor.js';
 import { runSettlement } from './jobs/settle.js';
+import { purgeDeletedLogins } from './services/account.js';
 import { snapshotOpenPickOdds } from './services/oddsSnapshots.js';
 import { buildResultsProvider } from './services/results/index.js';
 import { buildRegistry } from './services/resolvers.js';
@@ -52,6 +53,14 @@ cron.schedule('*/10 * * * *', () =>
   guarded('anchoring', async () => {
     const out = await runAnchoring();
     log.info(out, 'anchoring');
+  }),
+);
+
+cron.schedule('20 * * * *', () =>
+  guarded('deleted_logins', async () => {
+    const out = await purgeDeletedLogins();
+    if (out.failed) log.error(out, 'some deleted logins could not be removed');
+    else if (out.removed) log.info(out, 'deleted logins removed');
   }),
 );
 

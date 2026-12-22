@@ -8,7 +8,7 @@ import { requireUser } from '../middleware/auth.js';
 import { enqueueNotification } from '../services/notifications.js';
 import { buildLockedPick, PickRejected, presentPick } from '../services/picks.js';
 import { hasActiveSubscription } from '../services/subscriptions.js';
-import { getSupabase, isUuid, unwrap } from '../supabase.js';
+import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
 import type { ResolverRegistry } from '../core/bookies/registry.js';
 
 const LegInput = z.object({
@@ -92,13 +92,20 @@ export function picksRouter(registry: ResolverRegistry) {
         await sb.from('users').update({ role: 'tipster' }).eq('id', tipster.id);
       }
 
-      const followers = unwrap(
-        await sb.from('follows').select('follower_id').eq('tipster_id', tipster.id).eq('alerts', true),
+      const followers = await fetchAll(
+        (from, to) =>
+          sb
+            .from('follows')
+            .select('follower_id')
+            .eq('tipster_id', tipster.id)
+            .eq('alerts', true)
+            .order('follower_id')
+            .range(from, to),
         'picks followers lookup',
       );
       const name = (tipster.handle as string | null) ?? (tipster.display_name as string | null) ?? 'A tipster you follow';
       await Promise.all(
-        (followers ?? []).map((f) =>
+        followers.map((f) =>
           enqueueNotification({
             userId: String(f.follower_id),
             type: 'tipster_pick',

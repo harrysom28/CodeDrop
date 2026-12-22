@@ -2,6 +2,7 @@ import { Body, Button, Screen, Title } from '@/components/ui';
 import { useSession } from '@/lib/session';
 import { Switch, View } from 'react-native';
 import { theme } from '@/theme';
+import { router } from 'expo-router';
 
 export default function Settings() {
   const lowData = useSession((s) => s.lowData);
@@ -20,6 +21,9 @@ export default function Settings() {
         <Switch value={lowData} onValueChange={setLowData} thumbColor={theme.accent} />
       </View>
       <Body muted style={{ marginTop: 24 }}>Language: English. Pidgin is planned.</Body>
+      <View style={{ marginTop: 32 }}>
+        <Button label="Delete account" variant="outline" onPress={() => router.push('/delete-account')} />
+      </View>
     </Screen>
   );
 }
