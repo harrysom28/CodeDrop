@@ -4,8 +4,8 @@ import { getSupabase, unwrap } from '../supabase.js';
 
 /**
  * Batch unanchored pick commitHashes into a Merkle root.
- * When ANCHORING_ENABLED and keys are present, a future viem write goes here.
- * Without network, we still store the root + proofs locally for GET /picks/:id/proof.
+ * The on-chain write isn't built yet: this stores the root and proofs in our own database only, so
+ * anchor_tx stays empty until a real transaction exists. Never put a placeholder there.
  */
 export async function runAnchoring(now = new Date()) {
   if (!config.ANCHORING_ENABLED) return { anchored: 0, skipped: true };
@@ -15,7 +15,7 @@ export async function runAnchoring(now = new Date()) {
     await sb
       .from('picks')
       .select('id, commit_hash')
-      .is('anchor_tx', null)
+      .is('merkle_root', null)
       .order('locked_at', { ascending: true })
       .limit(256),
     'anchor picks load',
@@ -24,17 +24,13 @@ export async function runAnchoring(now = new Date()) {
 
   const leaves = picks.map((p) => String(p.commit_hash));
   const root = merkleRoot(leaves);
-  const anchorTx =
-    config.ANCHOR_PRIVATE_KEY && config.ANCHOR_RPC_URL
-      ? `pending:${root.slice(0, 16)}`
-      : `local:${root.slice(0, 16)}`;
 
   for (let i = 0; i < picks.length; i++) {
     const pick = picks[i]!;
     unwrap(
       await sb
         .from('picks')
-        .update({ anchor_tx: anchorTx, merkle_root: root, merkle_proof: merkleProof(leaves, i) })
+        .update({ merkle_root: root, merkle_proof: merkleProof(leaves, i) })
         .eq('id', pick.id),
       'anchor pick update',
     );
@@ -46,5 +42,5 @@ export async function runAnchoring(now = new Date()) {
     ok: true,
     detail: { count: picks.length, root },
   });
-  return { anchored: picks.length, root, anchorTx };
+  return { anchored: picks.length, root };
 }

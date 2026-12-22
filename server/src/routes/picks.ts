@@ -159,7 +159,8 @@ export function picksRouter(registry: ResolverRegistry) {
       commitHash: row.commit_hash,
       merkleRoot: row.merkle_root ?? null,
       merkleProof: Array.isArray(row.merkle_proof) ? row.merkle_proof : [],
-      anchorTx: row.anchor_tx ?? null,
+      // Older rows may hold a placeholder. Only a real transaction hash is proof.
+      anchorTx: /^0x[0-9a-f]{64}$/i.test(String(row.anchor_tx)) ? row.anchor_tx : null,
     });
   });
 
