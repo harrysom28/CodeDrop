@@ -203,13 +203,14 @@ const spottedCodes = async () => (await sql('select code from spotted_slips orde
 
 test('an edit replaces the old code instead of adding a second slip', async () => {
   const { state, run } = setup();
-  await handlePost('tips', post(1, 'Code: AAA111 Code: KEEP11', 30));
+  const original = post(1, 'Code: AAA111 Code: KEEP11', 30);
+  await handlePost('tips', original);
   await run();
   await handlePost('tips', post(1, 'Code: BBB222 Code: KEEP11', 30, 10));
   state.at += MIN;
   await run();
   assert.deepEqual(await spottedCodes(), ['BBB222', 'KEEP11']);
-  assert.equal(new Date((await row('KEEP11')).posted_at).getTime(), ago(30 * MIN) * 1000, 'the untouched code keeps its time');
+  assert.equal(new Date((await row('KEEP11')).posted_at).getTime(), original.date * 1000, 'the untouched code keeps its time');
 
   await handlePost('tips', post(1, 'Code: AAA111', 30, 5));
   state.at += MIN;

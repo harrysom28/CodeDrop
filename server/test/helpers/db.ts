@@ -46,7 +46,9 @@ export async function startTestDb() {
     url.pathname = `/${name}`;
     pool = new pg.Pool({ connectionString: url.toString() });
     cleanup = async () => {
-      await admin.query(`drop database ${name} with (force)`);
+      // Not `with (force)`: the pool's connections may still be closing, and cutting them off throws
+      // after the tests end. Postgres waits up to 5 seconds for them by itself.
+      await admin.query(`drop database ${name}`);
       await admin.end();
     };
   } else {
