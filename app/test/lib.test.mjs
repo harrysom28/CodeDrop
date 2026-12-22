@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
+import { chanceInWords, kickoffDay } from '../src/lib/matchText.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
 import { betText, startsIn } from '../src/lib/slipText.ts';
 import { readableOn, teamColor, teamInitials } from '../src/lib/teams.ts';
@@ -91,4 +92,18 @@ test('team colours are stable and initials stay readable on them', () => {
   assert.equal(teamColor('Some Unknown Club'), teamColor('Some Unknown Club'));
   assert.deepEqual([teamInitials('Arsenal'), teamInitials('Manchester United'), teamInitials('')], ['ARS', 'MU', '?']);
   assert.deepEqual([readableOn('#F1F1F1'), readableOn('#1B4DB1')], ['#0C0F0E', '#FFFFFF']);
+});
+
+test('chances are put in words without rounding a long shot up', () => {
+  assert.equal(chanceInWords(0.63), 'about 6 times in 10');
+  assert.equal(chanceInWords(0.23), 'about 1 time in 4');
+  assert.equal(chanceInWords(0.04), 'about 1 time in 25');
+  assert.equal(chanceInWords(0.99), 'more than 9 times in 10');
+});
+
+test('kickoff days go by the calendar, not by 24 hours', () => {
+  const late = new Date(2026, 11, 22, 23, 30);
+  assert.equal(kickoffDay(new Date(2026, 11, 22, 23, 45).toISOString(), late), 'Today');
+  assert.equal(kickoffDay(new Date(2026, 11, 23, 0, 30).toISOString(), late), 'Tomorrow');
+  assert.equal(kickoffDay(new Date(2026, 11, 26, 13, 0).toISOString(), late), 'Sat 26 Dec');
 });

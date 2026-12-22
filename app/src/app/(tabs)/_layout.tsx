@@ -49,11 +49,11 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="leaders"
+        name="play"
         options={{
-          title: 'Leaders',
-          tabBarIcon: ({ focused }) => <TabIcon name="leaders" focused={focused} />,
-          tabBarLabel: ({ focused }) => <Label name="Leaders" focused={focused} />,
+          title: 'Play',
+          tabBarIcon: ({ focused }) => <TabIcon name="play" focused={focused} />,
+          tabBarLabel: ({ focused }) => <Label name="Play" focused={focused} />,
         }}
       />
       <Tabs.Screen

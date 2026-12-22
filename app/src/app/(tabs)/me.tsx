@@ -1,6 +1,8 @@
 import { Body, Button, Card, ListRow, Mono, Screen, Title } from '@/components/ui';
 import { apiGet } from '@/lib/api';
 import { signOut } from '@/lib/auth';
+import { usePoints } from '@/lib/matches';
+import { points } from '@/lib/matchText';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import type { ApiUser } from '@codedrop/shared';
@@ -28,6 +30,8 @@ export default function Me() {
   });
   const profit = summary.data?.totalPlNaira ?? 0;
 
+  const plays = usePoints();
+
   const u = me.data;
 
   return (
@@ -54,7 +58,9 @@ export default function Me() {
           </Card>
         ) : null}
         <Card style={{ marginTop: 12, padding: 0 }}>
-          <ListRow first label="Limits & take a break" onPress={() => router.push('/limits')} />
+          <ListRow first label="My plays" detail={plays.data ? points(plays.data.balance) : undefined} onPress={() => router.push('/plays')} />
+          <ListRow label="Leaders" onPress={() => router.push('/leaders')} />
+          <ListRow label="Limits & take a break" onPress={() => router.push('/limits')} />
           <ListRow label="Claim your channel" onPress={() => router.push('/claim')} />
           <ListRow label="Settings" onPress={() => router.push('/settings')} />
         </Card>

@@ -35,6 +35,17 @@ export default function FeedScreen() {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, paddingTop: insets.top + 4 }}>
         <Text style={{ flex: 1, fontFamily: theme.font.title, fontSize: 22, color: theme.text }}>CodeDrop</Text>
+        <IconButton label="Leaders" onPress={() => router.push('/leaders')}>
+          <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M8 4h8v6a4 4 0 0 1-8 0V4ZM8 6H4.5c0 3 1.2 5 3.8 5M16 6h3.5c0 3-1.2 5-3.8 5M12 14v5M8.5 20h7"
+              stroke={theme.text}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </IconButton>
         <IconButton label="Notifications" onPress={() => router.push('/notifications')}>
           <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
             <Path
