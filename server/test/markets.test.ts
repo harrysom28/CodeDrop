@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settleMarket } from '../src/core/markets.js';
+import { outcomeKey, settleMarket } from '../src/core/markets.js';
 
 const ft = (home: number, away: number) => ({ home, away, finished: true });
 
@@ -47,6 +47,15 @@ test('corners, cards and half-time markets never settle from full-time goals', (
   for (const [m, s] of never) {
     for (const score of [ft(0, 0), ft(2, 1), ft(6, 5)]) assert.equal(settleMarket(m, s, score), 'pending', `${m} / ${s}`);
   }
+});
+
+test('the same bet has one key whatever the bookie calls it', () => {
+  const same = (...pairs: Array<[string, string]>) => new Set(pairs.map(([m, s]) => outcomeKey(m, s))).size === 1;
+  assert.ok(same(['1X2', 'Home'], ['Match Result', '1'], ['Full Time Result', 'home']));
+  assert.ok(same(['Over/Under total=2.5', 'Over'], ['Over/Under', 'Over 2.5'], ['Total Goals 2.5', 'over']));
+  assert.ok(same(['GG/NG', 'GG'], ['BTTS', 'Yes'], ['Both Teams To Score', 'yes']));
+  assert.ok(!same(['1X2', '1'], ['Double Chance', '1X']) && !same(['1X2', 'Home'], ['1st Half 1X2', 'Home']));
+  assert.ok(!same(['Corners', 'Over 9.5'], ['Over/Under', 'Over 9.5']));
 });
 
 test('a whole-number line that lands exactly is void', () => {

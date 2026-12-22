@@ -131,7 +131,7 @@ export function SpottedCard({ item, lowData }: { item: Record<string, unknown>; 
       >
         <View>
           <Body muted style={{ fontSize: 13 }}>
-            {String(sighting.bookie ?? 'Booking')} code · {legs.length} leg{legs.length === 1 ? '' : 's'}
+            {BOOKIE_LABELS[bookie as Bookie] ?? 'Booking'} code · {legs.length} leg{legs.length === 1 ? '' : 's'}
           </Body>
           <Mono style={{ fontSize: 18 }}>{String(slip.code ?? sighting.code ?? '')}</Mono>
         </View>

@@ -33,55 +33,66 @@ const DRAW_OR_AWAY = /^(x2|x ?\/ ?2|draw (or|\/) away|draw\/away)$/;
 const won = (yes: boolean): LegResult => (yes ? 'won' : 'lost');
 const clean = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
-export function settleMarket(market: string, selection: string, score: Scoreline): LegResult {
-  if (!score.finished) return 'pending';
+type Outcome =
+  | { market: 'result' | 'double chance' | 'draw no bet'; pick: 'home' | 'draw' | 'away' }
+  | { market: 'both score'; pick: 'yes' | 'no' }
+  | { market: 'total'; pick: 'over' | 'under'; line: number };
 
+/** What a leg bets on, whatever the bookie calls it. For double chance, `pick` is the side left out. */
+function parseOutcome(market: string, selection: string): Outcome | undefined {
   const m = clean(market);
   const s = clean(selection);
-  const { home, away } = score;
-  const diff = home - away;
+  const side = HOME.test(s) ? 'home' : AWAY.test(s) ? 'away' : DRAW.test(s) ? 'draw' : undefined;
 
-  if (MATCH_RESULT.test(m)) {
-    if (HOME.test(s)) return won(diff > 0);
-    if (AWAY.test(s)) return won(diff < 0);
-    if (DRAW.test(s)) return won(diff === 0);
-    return 'pending';
-  }
-
+  if (MATCH_RESULT.test(m)) return side && { market: 'result', pick: side };
+  if (DRAW_NO_BET.test(m)) return side && side !== 'draw' ? { market: 'draw no bet', pick: side } : undefined;
   if (DOUBLE_CHANCE.test(m)) {
-    if (HOME_OR_DRAW.test(s)) return won(diff >= 0);
-    if (HOME_OR_AWAY.test(s)) return won(diff !== 0);
-    if (DRAW_OR_AWAY.test(s)) return won(diff <= 0);
-    return 'pending';
+    const out = HOME_OR_DRAW.test(s) ? 'away' : HOME_OR_AWAY.test(s) ? 'draw' : DRAW_OR_AWAY.test(s) ? 'home' : undefined;
+    return out && { market: 'double chance', pick: out };
   }
-
-  if (DRAW_NO_BET.test(m)) {
-    if (!HOME.test(s) && !AWAY.test(s)) return 'pending';
-    if (diff === 0) return 'void';
-    return won(HOME.test(s) ? diff > 0 : diff < 0);
-  }
-
   if (BOTH_SCORE.test(m)) {
-    const both = home > 0 && away > 0;
-    if (/^(yes|gg|goal)$/.test(s)) return won(both);
-    if (/^(no|ng|no ?goal)$/.test(s)) return won(!both);
-    return 'pending';
+    if (/^(yes|gg|goal)$/.test(s)) return { market: 'both score', pick: 'yes' };
+    if (/^(no|ng|no ?goal)$/.test(s)) return { market: 'both score', pick: 'no' };
+    return undefined;
   }
 
   const total = GOAL_TOTAL.exec(m);
-  const side = GOAL_SIDE.exec(s);
-  if (total && side) return settleTotal(home + away, side[1]!.startsWith('o'), total[1], side[2]);
-
-  return 'pending';
-}
-
-function settleTotal(goals: number, over: boolean, marketLine?: string, selectionLine?: string): LegResult {
-  if (marketLine && selectionLine && Number(marketLine) !== Number(selectionLine)) return 'pending';
-  const raw = selectionLine ?? marketLine;
-  if (raw === undefined) return 'pending';
+  const goals = GOAL_SIDE.exec(s);
+  const raw = goals?.[2] ?? total?.[1];
+  if (!total || !goals || raw === undefined) return undefined;
+  if (total[1] && goals[2] && Number(total[1]) !== Number(goals[2])) return undefined;
   const line = Number(raw);
   // Quarter lines (2.25, 2.75) settle as half a win or half a push, which a leg can't express.
-  if (!Number.isInteger(line * 2)) return 'pending';
-  if (goals === line) return 'void'; // Whole-number line landed exactly: stake back.
-  return won(over ? goals > line : goals < line);
+  if (!Number.isInteger(line * 2)) return undefined;
+  return { market: 'total', pick: goals[1]!.startsWith('o') ? 'over' : 'under', line };
+}
+
+/** The same text for the same bet at any bookie; unrecognised markets keep the bookie's own wording. */
+export function outcomeKey(market: string, selection: string): string {
+  const o = parseOutcome(market, selection);
+  if (!o) return `${market}|${selection}`.toLowerCase();
+  return [o.market, o.pick, ...('line' in o ? [o.line] : [])].join('|');
+}
+
+export function settleMarket(market: string, selection: string, score: Scoreline): LegResult {
+  const o = score.finished ? parseOutcome(market, selection) : undefined;
+  if (!o) return 'pending';
+  const { home, away } = score;
+  const result = home > away ? 'home' : home < away ? 'away' : 'draw';
+
+  switch (o.market) {
+    case 'result':
+      return won(o.pick === result);
+    case 'double chance':
+      return won(o.pick !== result);
+    case 'draw no bet':
+      return result === 'draw' ? 'void' : won(o.pick === result);
+    case 'both score':
+      return won((home > 0 && away > 0) === (o.pick === 'yes'));
+    case 'total': {
+      const goals = home + away;
+      if (goals === o.line) return 'void'; // Whole-number line landed exactly: stake back.
+      return won(goals > o.line === (o.pick === 'over'));
+    }
+  }
 }
