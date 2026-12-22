@@ -131,11 +131,13 @@ export function picksRouter(registry: ResolverRegistry) {
   r.get('/:id', async (req, res) => {
     if (!isUuid(req.params.id)) throw new HttpError(404, 'Pick not found');
     const row = unwrap(
-      await getSupabase().from('picks').select('*').eq('id', req.params.id).maybeSingle(),
+      await getSupabase().from('picks').select('*, users!picks_tipster_id_fkey(handle, display_name)').eq('id', req.params.id).maybeSingle(),
       'picks get',
     );
     if (!row) throw new HttpError(404, 'Pick not found');
     const pick = mapPick(row as Record<string, unknown>, true);
+    const author = row.users as unknown as { handle: string | null; display_name: string | null } | null;
+    pick.tipsterHandle = author?.handle ?? author?.display_name ?? null;
     const isOwner = req.userId === pick.tipsterId;
     const isSubscriber =
       pick.visibility === 'vip' && !isOwner

@@ -148,6 +148,7 @@ test('copying returns the code with its bookie and records the event', () =>
     const { id } = await createUser({});
     const pick = await addPick();
     const res = await call('POST', `/picks/${pick}/copy`, id, { bookie: 'sportybet' });
+    assert.equal((await sql('select * from user_bets')).length, 0, 'copying alone never records a bet');
     assert.deepEqual([res.body.code, res.body.bookie, res.body.copyCount], ['ABC123', 'sportybet', 1]);
     assert.equal((await call('POST', `/picks/${pick}/copy`, id, { bookie: 'bet9ja' })).status, 400, 'the code only works on SportyBet');
 

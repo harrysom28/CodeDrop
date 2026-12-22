@@ -65,6 +65,7 @@ test('VIP content reaches only the tipster and current subscribers, on every rou
       }
       const detail = JSON.parse((await call('GET', `/picks/${u.pick}`, id)).text);
       assert.deepEqual([detail.locked, detail.legs, detail.code, detail.bookie], [true, [], null, null]);
+      assert.equal(detail.tipsterHandle, 'tipster', 'who posted it is public');
     }
 
     for (const id of [u.subscriber, u.tipster]) {
