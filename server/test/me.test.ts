@@ -7,7 +7,7 @@ import { memoryCache, ResolverRegistry } from '../src/core/bookies/registry.js';
 import { HttpError } from '../src/errors.js';
 import { setTokenVerifier } from '../src/middleware/auth.js';
 import { upsertSupabaseUser } from '../src/services/users.js';
-import { clearDb, createAuthUser, createUser, sql, startTestDb, stopTestDb } from './helpers/db.js';
+import { clearDb, createAuthUser, createUser, sql, sqlAs, startTestDb, stopTestDb } from './helpers/db.js';
 
 before(startTestDb);
 
@@ -171,12 +171,61 @@ test('supabase mode: Bearer token serves /me, dev header is ignored, outages are
     assert.equal((await me({ 'x-user-id': body.id })).status, 401);
   }));
 
-test('public tipster profile never exposes email or phone', () =>
+test('a public profile holds only the allowed fields', () =>
   withServer(async (base) => {
-    const { id } = await createUser({ email: 'private@example.com', phone: '+2348011111111', handle: 'tipster1' });
-    const res = await fetch(`${base}/tipsters/${id}`);
-    assert.equal(res.status, 200);
-    const text = await res.text();
-    assert.match(text, /tipster1/);
-    assert.doesNotMatch(text, /private@example\.com|2348011111111/);
+    const { id } = await createUser({
+      email: 'private@example.com', phone: '+2348011111111', handle: 'tipster1', display_name: 'T One', role: 'admin',
+      id_verified: true, id_provider: 'dojah', id_provider_ref: 'kyc-ref', over18_confirmed: true, unit_naira: 7777,
+      main_bookie: 'bet9ja', favourite_clubs: ['Enyimba'], expo_push_tokens: ['ExponentPushToken[x]'],
+    });
+    await sql(`select ledger_transfer('platform:x', $1, 4321, 'seed', null, null, true)`, [`user:${id}`]);
+    const viewer = await createUser({});
+    for (const headers of [{}, { 'x-user-id': viewer.id }] as Record<string, string>[]) {
+      const res = await fetch(`${base}/tipsters/${id}`, { headers });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { tipster: Record<string, unknown> };
+      assert.deepEqual(Object.keys(body).sort(), ['followers', 'isFollowing', 'score', 'tipster']);
+      assert.deepEqual(Object.keys(body.tipster).sort(), ['createdAt', 'displayName', 'handle', 'id', 'idVerified']);
+      assert.doesNotMatch(JSON.stringify(body), /private@|234801|kyc-ref|dojah|7777|4321|bet9ja|Enyimba|ExponentPush|admin/);
+    }
   }));
+
+test('nobody can act as someone else: identity comes only from the verified token', () =>
+  withServer(async (base) => {
+    const victim = await createUser({ handle: 'victim' });
+    const authUid = await createAuthUser();
+    const me = await createUser({ handle: 'realme', auth_uid: authUid });
+    const [room] = await sql(`insert into rooms (kind, key, title) values ('club', 'x', 'X') returning id`);
+    setAuthModeForTests('supabase');
+    setTokenVerifier(async (token) => {
+      if (token !== 'good') throw new Error('bad');
+      return { authUid };
+    });
+    const post = (headers: Record<string, string>) =>
+      fetch(`${base}/rooms/${room!.id}/messages?userId=${victim.id}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ text: 'hello there', userId: victim.id, user_id: victim.id }),
+      });
+
+    assert.equal((await post({})).status, 401);
+    assert.equal((await post({ 'x-user-id': victim.id })).status, 401);
+    assert.equal((await post({ 'x-user-id': victim.id, authorization: 'Bearer forged' })).status, 401);
+    assert.equal((await sql('select 1 from room_messages')).length, 0);
+
+    assert.equal((await post({ 'x-user-id': victim.id, authorization: 'Bearer good' })).status, 201);
+    const [msg] = await sql('select user_id, author_label from room_messages');
+    assert.deepEqual([msg!.user_id, msg!.author_label], [me.id, '@realme']);
+  }));
+
+test('realtime clients can listen to rooms but never write, signed in or not', async () => {
+  const [room] = await sql(`insert into rooms (kind, key, title) values ('club', 'x', 'X') returning id`);
+  const { id } = await createUser({});
+  for (const role of ['anon', 'authenticated'] as const) {
+    await assert.rejects(
+      sqlAs(role, `insert into room_messages (room_id, user_id, text) values ('${room!.id}', '${id}', 'forged')`),
+      /permission denied/,
+    );
+    await assert.rejects(sqlAs(role, `update room_messages set text = 'x'`), /permission denied/);
+  }
+});

@@ -10,8 +10,8 @@ import { setSupabaseForTests } from '../../src/supabase.js';
 
 /**
  * Real Postgres + the real migrations + the real supabase-js client. Only the HTTP layer between
- * them (PostgREST) is replaced, by the small translator below. It covers what these tests use and
- * throws on anything else, e.g. embedded selects.
+ * them (PostgREST) is replaced, by the small translator below. It covers what these tests use,
+ * including one level of embedded selects, and throws on anything else.
  *
  * With TEST_DATABASE_URL set (CI), each test file gets its own database on that server. Otherwise
  * a private cluster is started in a temp folder, which needs Postgres's initdb and pg_ctl on PATH.
@@ -180,7 +180,34 @@ function where(query: URLSearchParams, params: unknown[]): string {
 
 function columns(select: string | null): string {
   if (!select || select === '*') return '*';
-  return select.split(',').map((c) => ident(c.trim())).join(', ');
+  return select.split(',').map((c) => (c.trim() === '*' ? '*' : ident(c.trim()))).join(', ');
+}
+
+/** Like `columns`, plus embeds such as `users!picks_tipster_id_fkey(handle)`, found by foreign key. */
+async function columnsWithEmbeds(select: string | null, table: string): Promise<string> {
+  const plain: string[] = [];
+  const embeds: string[] = [];
+  for (const part of (select ?? '*').match(/[^,(]+(?:\([^)]*\))?/g) ?? []) {
+    const [, other, fk, cols] = /^\s*(\w+)(?:!(\w+))?\((.*)\)$/s.exec(part) ?? [];
+    if (!other) {
+      plain.push(part);
+      continue;
+    }
+    const links = await sql<{ own: boolean; col: string }>(
+      `select c.conrelid = $1::regclass as own, a.attname as col
+       from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+       where c.contype = 'f' and ($3::text is null or c.conname = $3)
+         and ((c.conrelid = $1::regclass and c.confrelid = $2::regclass) or (c.conrelid = $2::regclass and c.confrelid = $1::regclass))`,
+      [`public.${table}`, `public.${other}`, fk ?? null],
+    );
+    if (links.length !== 1) throw new Error(`Test db: ambiguous or unknown embed "${part}"`);
+    const { own, col } = links[0]!;
+    const row = `select ${columns(cols!)} from public.${ident(other)} e where ${own ? `e.id = t.${ident(col)}` : `e.${ident(col)} = t.id`}`;
+    embeds.push(
+      own ? `(select to_json(r) from (${row}) r) as ${ident(other)}` : `(select coalesce(json_agg(r), '[]') from (${row}) r) as ${ident(other)}`,
+    );
+  }
+  return [columns(plain.join(',')), ...embeds].join(', ');
 }
 
 const postgrest: typeof fetch = async (input, init) => {
@@ -231,7 +258,7 @@ const postgrest: typeof fetch = async (input, init) => {
         .split(',')
         .filter(Boolean)
         .map((o) => `${ident(o.split('.')[0]!)} ${o.includes('.desc') ? 'desc' : 'asc'}`);
-      text = `select ${columns(q.get('select'))} from ${table}${where(q, params)}`;
+      text = `select ${await columnsWithEmbeds(q.get('select'), path)} from ${table} t${where(q, params)}`;
       if (order.length) text += ` order by ${order}`;
       if (method === 'GET') text += ` limit ${Math.min(Number(q.get('limit') ?? MAX_ROWS), MAX_ROWS)}`;
       if (q.get('offset')) text += ` offset ${Number(q.get('offset'))}`;

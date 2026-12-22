@@ -7,7 +7,7 @@ import { requireAdmin, requireUser } from '../middleware/auth.js';
 import { channelRecordFor, startChannelClaim } from '../services/claim.js';
 import { annotate, consistentFeed, rankFeed } from '../core/quality.js';
 import { pickCandidates, recentWinners, spottedCandidates } from '../services/feed.js';
-import { presentUser, type DbUserRow } from '../services/users.js';
+import { presentPublicProfile, type DbUserRow } from '../services/users.js';
 import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
 
 function uuidParam(v: unknown, what: string): string {
@@ -133,7 +133,7 @@ export function socialRouter() {
   r.get('/tipsters/:id', async (req, res) => {
     const id = uuidParam(req.params.id, 'Tipster');
     const sb = getSupabase();
-    const user = unwrap(await sb.from('users').select('*').eq('id', id).maybeSingle(), 'tipsters get');
+    const user = unwrap(await sb.from('users').select('id, handle, display_name, id_verified, created_at, deleted_at').eq('id', id).maybeSingle(), 'tipsters get');
     if (!user || user.deleted_at) throw new HttpError(404, 'Tipster not found');
     const [[scored], followersRes, followCheck] = await Promise.all([
       tipsterScores({ tipsterId: id }),
@@ -142,14 +142,10 @@ export function socialRouter() {
         ? sb.from('follows').select('follower_id').eq('follower_id', req.userId).eq('tipster_id', id).maybeSingle()
         : Promise.resolve({ data: null }),
     ]);
-    const safeUser = presentUser(user as DbUserRow);
-    const { phone: _phone, email: _email, ...publicTipster } = safeUser;
-    void _phone;
-    void _email;
     const { tipster: _tipster, ...score } = scored ?? {};
     void _tipster;
     res.json({
-      tipster: publicTipster,
+      tipster: presentPublicProfile(user as DbUserRow),
       score: scored ? score : null,
       followers: followersRes.count ?? 0,
       isFollowing: Boolean(followCheck.data),

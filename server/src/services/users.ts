@@ -99,6 +99,20 @@ export function assertValidHandle(handle: string) {
   }
 }
 
+/** Everything one person may see about another. Add a field here only if it is meant to be public. */
+export function presentPublicProfile(
+  user: Pick<DbUserRow, 'id' | 'handle' | 'display_name' | 'id_verified' | 'created_at'>,
+) {
+  return {
+    id: user.id,
+    handle: user.handle ?? null,
+    displayName: user.display_name ?? null,
+    idVerified: user.id_verified,
+    createdAt: user.created_at,
+  };
+}
+
+/** The signed-in person's own profile. Never send this for anyone else. */
 export function presentUser(user: DbUserRow) {
   const fav = user.favourite_bookies && user.favourite_bookies.length
     ? user.favourite_bookies
