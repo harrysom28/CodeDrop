@@ -21,6 +21,7 @@ export default function TabsLayout() {
         headerTintColor: theme.text,
         headerTitleStyle: { fontFamily: theme.font.uiSemi },
         headerShadowVisible: false,
+        sceneStyle: { backgroundColor: theme.bg },
         tabBarStyle: {
           backgroundColor: theme.surface,
           borderTopColor: theme.border,

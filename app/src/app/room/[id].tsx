@@ -5,7 +5,8 @@ import { theme } from '@/theme';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type RoomMsg = {
   _id: string;
@@ -20,6 +21,7 @@ type RoomMsg = {
 export default function MatchRoom() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const qc = useQueryClient();
+  const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,54 +147,60 @@ export default function MatchRoom() {
 
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
-      <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
-        <Body muted>Live room · slow mode on. Hold a message to report.</Body>
-        {notice ? <Body style={{ color: theme.accent, marginTop: 6 }}>{notice}</Body> : null}
-        {error ? <Body style={{ color: theme.loss, marginTop: 6 }}>{error}</Body> : null}
-      </View>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
-        {!q.data?.items.length ? (
-          <Body muted style={{ textAlign: 'center', marginTop: 32 }}>
-            No messages yet. Say hello.
-          </Body>
-        ) : (
-          q.data.items.map((m) => (
-            <Pressable key={m._id} onLongPress={() => void report(m._id)}>
-              <Card style={{ marginBottom: 8 }}>
-                {m.authorLabel ? (
-                  <Body muted style={{ fontSize: 12, marginBottom: 4 }}>
-                    {m.authorLabel}
-                  </Body>
-                ) : null}
-                <Text style={{ color: theme.text, fontFamily: theme.font.ui }}>{m.text ?? m.kind}</Text>
-                <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>
-                  <Button label={`Agree ${m.agreeCount ?? 0}`} variant="ghost" onPress={() => void agree(m._id)} />
-                </View>
-              </Card>
-            </Pressable>
-          ))
-        )}
-      </ScrollView>
-      <View style={{ flexDirection: 'row', gap: 8, padding: 16, borderTopWidth: 1, borderTopColor: theme.border }}>
-        <TextInput
-          value={text}
-          onChangeText={setText}
-          placeholder="Message"
-          placeholderTextColor={theme.textMuted}
-          maxLength={500}
-          style={{
-            flex: 1,
-            minHeight: 44,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: theme.borderStrong,
-            color: theme.text,
-            paddingHorizontal: 12,
-            backgroundColor: theme.surfaceSunken,
-          }}
-        />
-        <Button label={sending ? '…' : 'Send'} disabled={sending || !text.trim()} onPress={() => void send()} />
-      </View>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={insets.top + 44}
+        style={{ flex: 1 }}
+      >
+        <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+          <Body muted>Live room · slow mode on. Hold a message to report.</Body>
+          {notice ? <Body style={{ color: theme.accent, marginTop: 6 }}>{notice}</Body> : null}
+          {error ? <Body style={{ color: theme.loss, marginTop: 6 }}>{error}</Body> : null}
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16 }}>
+          {!q.data?.items.length ? (
+            <Body muted style={{ textAlign: 'center', marginTop: 32 }}>
+              No messages yet. Say hello.
+            </Body>
+          ) : (
+            q.data.items.map((m) => (
+              <Pressable key={m._id} onLongPress={() => void report(m._id)}>
+                <Card style={{ marginBottom: 8 }}>
+                  {m.authorLabel ? (
+                    <Body muted style={{ fontSize: 12, marginBottom: 4 }}>
+                      {m.authorLabel}
+                    </Body>
+                  ) : null}
+                  <Text style={{ color: theme.text, fontFamily: theme.font.ui }}>{m.text ?? m.kind}</Text>
+                  <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>
+                    <Button label={`Agree ${m.agreeCount ?? 0}`} variant="ghost" onPress={() => void agree(m._id)} />
+                  </View>
+                </Card>
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
+        <View style={{ flexDirection: 'row', gap: 8, padding: 16, borderTopWidth: 1, borderTopColor: theme.border }}>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            placeholder="Message"
+            placeholderTextColor={theme.textMuted}
+            maxLength={500}
+            style={{
+              flex: 1,
+              minHeight: 44,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.borderStrong,
+              color: theme.text,
+              paddingHorizontal: 12,
+              backgroundColor: theme.surfaceSunken,
+            }}
+          />
+          <Button label={sending ? '…' : 'Send'} disabled={sending || !text.trim()} onPress={() => void send()} />
+        </View>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
