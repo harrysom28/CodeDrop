@@ -10,7 +10,8 @@ import { ResolverUnavailableError, SlipUnreadableError } from '../core/bookies/t
  * Rules:
  * - every code is resolved through the bookie registry (cached + rate-limited)
  * - a code only counts if it was posted BEFORE the first leg kicks off
- * - identical slips posted in many channels merge into one, credited to whoever posted first;
+ * - identical slips posted in many channels merge into one, credited to whoever posted first
+ *   (by post time, worked out in the database, since codes can be decoded out of order);
  *   every channel that posted it before kickoff still gets it on its private record
  */
 
@@ -56,7 +57,8 @@ export interface Resolver {
 
 export type DecodeOutcome =
   | { status: 'new' | 'duplicate'; detail?: undefined }
-  | { status: 'late' | 'not_found'; detail?: undefined }
+  /** `withdrawn`: edited out of the post before the games started. */
+  | { status: 'late' | 'not_found' | 'withdrawn'; detail?: undefined }
   /** `unreadable`: the bookie answered but we can't track the slip, so asking again won't help. */
   | { status: 'unreadable' | 'resolver_down'; detail: string };
 
@@ -64,6 +66,8 @@ export type DecodeOutcome =
 export interface FoundCode extends Omit<IncomingPost, 'text'> {
   code: string;
   bookie: Slip['bookie'] | 'unknown';
+  /** When the channel edited the code out of its post, if it did. */
+  withdrawnAt?: Date;
 }
 
 export function foundCodes(post: IncomingPost): FoundCode[] {
@@ -86,9 +90,11 @@ export async function decodeFound(
   }
   if (!slip || slip.legs.length === 0) return { status: 'not_found' };
   if (!lockedBeforeKickoff(found.postedAt, slip.legs)) return { status: 'late' };
+  if (found.withdrawnAt && lockedBeforeKickoff(found.withdrawnAt, slip.legs)) return { status: 'withdrawn' };
 
   const key = slipKey(slip.legs);
-  const sighting: Sighting = { ...found, bookie: slip.bookie };
+  const { withdrawnAt: _withdrawnAt, ...seen } = found;
+  const sighting: Sighting = { ...seen, bookie: slip.bookie };
 
   const existing = await deps.store.findBySlipKey(key);
   if (existing) {

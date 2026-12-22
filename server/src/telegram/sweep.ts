@@ -1,5 +1,5 @@
 import { completeClaim } from '../services/claim.js';
-import { QUEUE, saveFoundCodes } from '../services/codeQueue.js';
+import { QUEUE, retireEditedCodes, saveFoundCodes } from '../services/codeQueue.js';
 import { foundCodes } from '../services/ingest.js';
 import { enqueueNotification } from '../services/notifications.js';
 import { getSupabase, unwrap } from '../supabase.js';
@@ -28,12 +28,31 @@ const MAX_MESSAGES = 1000;
  * could swap in a winning code after kickoff and be credited with the original time.
  */
 function publishedAt(msg: ChannelMessage): Date {
-  return new Date((msg.editDate && !msg.editHide ? msg.editDate : msg.date) * 1000);
+  return new Date((isEdited(msg) ? msg.editDate! : msg.date) * 1000);
 }
 
-/** Completes a channel claim if the post holds one, and saves its codes. Safe to repeat. */
+function isEdited(msg: ChannelMessage): boolean {
+  return Boolean(msg.editDate && !msg.editHide);
+}
+
+/** Completes a channel claim if the post holds one, and saves its codes. Handles edits too. Safe to repeat. */
 export async function handlePost(username: string, msg: ChannelMessage): Promise<number> {
   const text = msg.message ?? '';
+  const found = foundCodes({
+    source: 'telegram',
+    channel: `@${username}`,
+    messageId: String(msg.id),
+    url: `https://t.me/${username}/${msg.id}`,
+    postedAt: publishedAt(msg),
+    text,
+  });
+  if (isEdited(msg)) {
+    await retireEditedCodes(
+      { source: 'telegram', channel: `@${username}`, messageId: String(msg.id) },
+      found.map((f) => f.code),
+      publishedAt(msg),
+    );
+  }
   if (!text) return 0;
 
   const claim = await completeClaim(username, text, publishedAt(msg));
@@ -47,37 +66,34 @@ export async function handlePost(username: string, msg: ChannelMessage): Promise
     });
   }
 
-  return saveFoundCodes(
-    foundCodes({
-      source: 'telegram',
-      channel: `@${username}`,
-      messageId: String(msg.id),
-      url: `https://t.me/${username}/${msg.id}`,
-      postedAt: publishedAt(msg),
-      text,
-    }),
-  );
+  return saveFoundCodes(found);
 }
 
 /**
  * Reads what a channel posted since the last sweep. Live updates are only a fast path: anything they
  * missed (downtime, dropped connection, failed save) is picked up here, because the bookmark moves
- * only after every post before it is saved.
+ * only after every post before it is saved. With `recheckEdits` it also re-reads the last day's posts
+ * for edits made while nothing was listening.
  */
 export async function sweepChannel(
   reader: MessageReader,
   channel: { id: string; username: string; lastMessageId: number | null },
   now = new Date(),
+  opts: { recheckEdits?: boolean } = {},
 ): Promise<{ posts: number; codes: number; truncated: boolean }> {
   const since = (now.getTime() - QUEUE.maxAgeMs) / 1000;
   const last = channel.lastMessageId ?? 0;
   const missed: ChannelMessage[] = [];
   let read = 0;
   let newest = last;
-  for await (const msg of reader.iterMessages(channel.username, { limit: MAX_MESSAGES, minId: last })) {
+  for await (const msg of reader.iterMessages(channel.username, { limit: MAX_MESSAGES, minId: opts.recheckEdits ? 0 : last })) {
     read++;
     newest = Math.max(newest, msg.id);
-    if (msg.id <= last || msg.date < since) break;
+    if (msg.date < since) break;
+    if (msg.id <= last) {
+      if (!opts.recheckEdits) break;
+      if (!isEdited(msg)) continue;
+    }
     missed.push(msg);
   }
 

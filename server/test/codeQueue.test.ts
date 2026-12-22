@@ -6,7 +6,7 @@ import { supabaseSpottedStore } from '../src/db.js';
 import { startChannelClaim } from '../src/services/claim.js';
 import { createDecoder, purgeFoundCodes, QUEUE, saveFoundCodes, type DecoderResolver } from '../src/services/codeQueue.js';
 import type { FoundCode } from '../src/services/ingest.js';
-import { sweepChannel, type ChannelMessage, type MessageReader } from '../src/telegram/sweep.js';
+import { handlePost, sweepChannel, type ChannelMessage, type MessageReader } from '../src/telegram/sweep.js';
 import { clearDb, createUser, sql, sqlAs, startTestDb, stopTestDb } from './helpers/db.js';
 
 before(startTestDb);
@@ -192,4 +192,106 @@ test('a claim posted while the listener was offline still completes', async () =
   await sweepChannel(channelOf([{ id: 1, date: ago(HOUR), message: verifyLine }]), ch);
   assert.equal((await sql('select claimed_by from channels'))[0]!.claimed_by, user.id);
   assert.equal((await sql('select 1 from notifications')).length, 1);
+});
+
+// ── Edited posts ─────────────────────────────────────────────────────
+
+const post = (id: number, message: string, minsAgo: number, editedMinsAgo?: number): ChannelMessage => ({
+  id, message, date: ago(minsAgo * MIN), ...(editedMinsAgo === undefined ? {} : { editDate: ago(editedMinsAgo * MIN) }),
+});
+const spottedCodes = async () => (await sql('select code from spotted_slips order by code')).map((r) => r.code);
+
+test('an edit replaces the old code instead of adding a second slip', async () => {
+  const { state, run } = setup();
+  await handlePost('tips', post(1, 'Code: AAA111 Code: KEEP11', 30));
+  await run();
+  await handlePost('tips', post(1, 'Code: BBB222 Code: KEEP11', 30, 10));
+  state.at += MIN;
+  await run();
+  assert.deepEqual(await spottedCodes(), ['BBB222', 'KEEP11']);
+  assert.equal(new Date((await row('KEEP11')).posted_at).getTime(), ago(30 * MIN) * 1000, 'the untouched code keeps its time');
+
+  await handlePost('tips', post(1, 'Code: AAA111', 30, 5));
+  state.at += MIN;
+  await run();
+  assert.deepEqual(await spottedCodes(), ['AAA111'], 'and it can be put back');
+  await handlePost('tips', post(1, '', 30, 4));
+  assert.deepEqual(await spottedCodes(), []);
+});
+
+test('editing a code out after kickoff does not erase it from the record', async () => {
+  const kickoff = new Date(Date.now() - 20 * MIN);
+  const { state, run } = setup();
+  state.answer = (code) => slip(code, kickoff);
+  await handlePost('tips', post(1, 'Code: LOST11', 60));
+  await run();
+  await handlePost('tips', post(1, 'What a win!', 60, 5));
+  assert.deepEqual(await spottedCodes(), ['LOST11']);
+});
+
+test('a code edited out before it was decoded is judged by the same rule', async () => {
+  for (const [kickoffMins, kept] of [[60, []], [-20, ['WAIT11']]] as const) {
+    await clearDb();
+    const { state, run } = setup();
+    state.answer = (code) => slip(code, new Date(Date.now() + kickoffMins * MIN));
+    await handlePost('tips', post(1, 'Code: WAIT11', 60));
+    await handlePost('tips', post(1, 'Deleted', 60, 5));
+    await run();
+    assert.deepEqual(await spottedCodes(), [...kept]);
+  }
+});
+
+test('a withdrawn code posted again before decoding counts from the new post', async () => {
+  const { run } = setup();
+  await handlePost('tips', post(1, 'Code: AAA111', 60));
+  await handlePost('tips', post(1, 'Oops', 60, 40));
+  await handlePost('tips', post(2, 'Code: AAA111', 10));
+  await run();
+  const [s] = await sql('select first_sighting from spotted_slips');
+  assert.equal(s!.first_sighting.messageId, '2');
+});
+
+test('edits made while nothing was listening are found by a recheck', async () => {
+  const { run } = setup();
+  const ch = await addChannel();
+  await sweepChannel(channelOf([post(1, 'Code: AAA111', 60), post(2, 'Code: CCC333', 50)]), ch);
+  await run();
+  const later = channelOf([post(1, 'Code: BBB222', 60, 10), post(2, 'Code: CCC333', 50)]);
+  const at = { ...ch, lastMessageId: 2 };
+  assert.equal((await sweepChannel(later, at)).posts, 0);
+  assert.deepEqual(await sweepChannel(later, at, new Date(), { recheckEdits: true }), { posts: 1, codes: 1, truncated: false });
+  assert.deepEqual(await spottedCodes(), ['CCC333']);
+});
+
+// ── One entry per slip ───────────────────────────────────────────────
+
+test('the same slip in several channels is one entry, credited to the earliest post in any decode order', async () => {
+  const kickoff = new Date(Date.now() + 5 * HOUR);
+  const { state, run } = setup(['sportybet', 'bet9ja']);
+  const words = { SPORTY1: ['1X2', 'Home'], SPORTY2: ['1X2', 'Home'], NINJA1: ['Match Result', '1'] } as Record<string, [string, string]>;
+  state.answer = (code) => ({
+    bookie: code === 'NINJA1' ? 'bet9ja' : 'sportybet',
+    code,
+    legs: [{ eventId: 'fx:a|b|1', homeTeam: 'A', awayTeam: 'B', market: words[code]![0], selection: words[code]![1], odds: 2, kickoff }],
+  });
+  const at = (mins: number) => new Date(Date.now() - mins * MIN);
+  for (const f of [
+    found('SPORTY1', { channel: '@second', postedAt: at(30) }),
+    found('SPORTY2', { channel: '@third', postedAt: at(10) }),
+    found('NINJA1', { channel: '@first', postedAt: at(60), bookie: 'bet9ja' }),
+  ]) {
+    await saveFoundCodes([f]);
+    await run();
+    state.at += MIN;
+  }
+
+  const slips = await sql('select * from spotted_slips');
+  assert.equal(slips.length, 1);
+  assert.equal(slips[0]!.first_sighting.channel, '@first', 'decoded last, posted first');
+  assert.deepEqual([slips[0]!.bookie, slips[0]!.code], ['sportybet', 'SPORTY1'], 'the code still matches the odds shown');
+  assert.deepEqual(
+    (await sql('select channel, code from spotted_sightings order by posted_at')).map((s) => [s.channel, s.code]),
+    [['@first', 'NINJA1'], ['@second', 'SPORTY1'], ['@third', 'SPORTY2']],
+  );
+  assert.equal((await sql('select status from found_codes')).filter((r) => r.status === 'duplicate').length, 2);
 });

@@ -25,6 +25,7 @@ export const QUEUE = {
 /** Saves codes for decoding and returns how many were new. The first post of a code in a channel wins. */
 export async function saveFoundCodes(found: FoundCode[]): Promise<number> {
   if (found.length === 0) return 0;
+  await restoreWithdrawn(found);
   const rows = unwrap(
     await getSupabase()
       .from('found_codes')
@@ -44,6 +45,45 @@ export async function saveFoundCodes(found: FoundCode[]): Promise<number> {
     'found_codes save',
   );
   return rows?.length ?? 0;
+}
+
+/** A code the channel took out and has now posted again counts from the new post. */
+async function restoreWithdrawn(found: FoundCode[]) {
+  const sb = getSupabase();
+  const withdrawn = unwrap(
+    await sb
+      .from('found_codes')
+      .select('id, channel, code, withdrawn_at')
+      .in('channel', [...new Set(found.map((f) => f.channel))])
+      .in('code', found.map((f) => f.code))
+      .gt('withdrawn_at', new Date(0).toISOString()),
+    'found_codes withdrawn',
+  );
+  for (const row of withdrawn ?? []) {
+    const f = found.find((x) => x.channel === row.channel && x.code === row.code);
+    if (!f || f.postedAt <= new Date(String(row.withdrawn_at))) continue;
+    unwrap(
+      await sb
+        .from('found_codes')
+        .update({ withdrawn_at: null, posted_at: f.postedAt.toISOString(), message_id: f.messageId, url: f.url ?? null })
+        .eq('id', row.id),
+      'found_codes restore',
+    );
+  }
+}
+
+/** Call when a post was edited: drops the codes it no longer holds, unless their games had started. */
+export async function retireEditedCodes(post: Pick<FoundCode, 'source' | 'channel' | 'messageId'>, keep: string[], editedAt: Date) {
+  unwrap(
+    await getSupabase().rpc('retire_edited_codes', {
+      p_source: post.source,
+      p_channel: post.channel,
+      p_message_id: post.messageId,
+      p_keep: keep,
+      p_edited_at: editedAt.toISOString(),
+    }),
+    'retire_edited_codes',
+  );
 }
 
 export interface DecoderResolver extends Resolver {
@@ -99,6 +139,7 @@ export function createDecoder(deps: { resolver: DecoderResolver; store: SpottedS
             postedAt: new Date(String(row.posted_at)),
             code: String(row.code),
             bookie: row.bookie,
+            withdrawnAt: row.withdrawn_at ? new Date(String(row.withdrawn_at)) : undefined,
           },
           deps,
         );
@@ -112,6 +153,11 @@ export function createDecoder(deps: { resolver: DecoderResolver; store: SpottedS
           }
           health.set(bookie, h);
           count('retry');
+        } else if (out.status === 'withdrawn') {
+          health.delete(bookie);
+          count('withdrawn');
+          unwrap(await sb.from('found_codes').delete().eq('id', row.id), 'found_codes withdraw');
+          continue;
         } else {
           patch = { status: out.status, attempts: Number(row.attempts) + 1, last_error: out.detail ?? null };
           health.delete(bookie);
