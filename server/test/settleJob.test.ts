@@ -75,3 +75,16 @@ test('a rejected database write is reported, not counted as settled', async () =
     await sql('alter table picks drop constraint block_settle');
   }
 });
+
+test('rows that can never settle automatically do not crowd out ones that can', async () => {
+  const tipster = (await createUser()).id;
+  await sql(
+    `insert into picks (tipster_id, legs, total_odds, stake_units, locked_at, first_kickoff, commit_hash, salt)
+     select $1, $2, 2, 1, now() - interval '9 days', now() - interval '8 days', 'h' || n, 's' from generate_series(1, 1050) n`,
+    [tipster, JSON.stringify([{ eventId: 'x', homeTeam: 'Stuck', awayTeam: 'B', market: 'Corners', selection: 'Over', odds: 2, kickoff: new Date() }])],
+  );
+  const fine = await finishedPick(tipster, 'A');
+  const out = await runSettlement({ legResult: async (leg) => (leg.homeTeam === 'Stuck' ? 'pending' : 'won') });
+  assert.deepEqual([out.settled, out.pendingManual, out.failed], [1, 1050, 0]);
+  assert.equal((await sql('select result from picks where id = $1', [fine]))[0]!.result, 'won');
+});

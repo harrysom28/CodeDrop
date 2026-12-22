@@ -4,10 +4,11 @@ import { enqueueNotification } from '../services/notifications.js';
 import { applyClosingOddsFromSnapshots } from '../services/oddsSnapshots.js';
 import { buildResultsProvider } from '../services/results/index.js';
 import { settleOne, type ResultsProvider } from '../services/settle.js';
-import { getSupabase, unwrap } from '../supabase.js';
+import { fetchAll, getSupabase, unwrap } from '../supabase.js';
 
 /**
  * Settles everything whose first game kicked off more than 2 hours ago. Run every 10 minutes (worker).
+ * Loads every pending row, newest first: ones that need a person must never crowd out the rest.
  * One bad row or failed query never stops the rest, but it is counted: a run with failures is
  * recorded as ok=false, so /health's lastSettlement only moves on clean runs.
  */
@@ -28,16 +29,19 @@ export async function runSettlement(provider: ResultsProvider, now = new Date())
   }
 
   await attempt('picks', async () => {
-    const picks = unwrap(
-      await sb
-        .from('picks')
-        .select('id, legs, stake_units')
-        .eq('result', 'pending')
-        .lt('first_kickoff', cutoffIso)
-        .limit(200),
+    const picks = await fetchAll(
+      (from, to) =>
+        sb
+          .from('picks')
+          .select('id, legs, stake_units')
+          .eq('result', 'pending')
+          .lt('first_kickoff', cutoffIso)
+          .order('first_kickoff', { ascending: false })
+          .order('id')
+          .range(from, to),
       'load',
     );
-    for (const pick of picks ?? []) {
+    for (const pick of picks) {
       await attempt(`pick ${pick.id}`, async () => {
         const legs = await applyClosingOddsFromSnapshots(String(pick.id), parseLegs(pick.legs));
         const out = await settleOne({ legs, stakeUnits: Number(pick.stake_units) }, provider);
@@ -64,16 +68,19 @@ export async function runSettlement(provider: ResultsProvider, now = new Date())
   });
 
   await attempt('spotted_slips', async () => {
-    const spotted = unwrap(
-      await sb
-        .from('spotted_slips')
-        .select('id, legs')
-        .eq('result', 'pending')
-        .lt('first_kickoff', cutoffIso)
-        .limit(200),
+    const spotted = await fetchAll(
+      (from, to) =>
+        sb
+          .from('spotted_slips')
+          .select('id, legs')
+          .eq('result', 'pending')
+          .lt('first_kickoff', cutoffIso)
+          .order('first_kickoff', { ascending: false })
+          .order('id')
+          .range(from, to),
       'load',
     );
-    for (const s of spotted ?? []) {
+    for (const s of spotted) {
       await attempt(`spotted ${s.id}`, async () => {
         const out = await settleOne({ legs: parseLegs(s.legs), stakeUnits: 1 }, provider);
         if (out.result === 'pending') return;
@@ -92,16 +99,19 @@ export async function runSettlement(provider: ResultsProvider, now = new Date())
   });
 
   await attempt('user_bets', async () => {
-    const bets = unwrap(
-      await sb
-        .from('user_bets')
-        .select('id, user_id, code, legs, stake_naira')
-        .eq('result', 'pending')
-        .lt('first_kickoff', cutoffIso)
-        .limit(200),
+    const bets = await fetchAll(
+      (from, to) =>
+        sb
+          .from('user_bets')
+          .select('id, user_id, code, legs, stake_naira')
+          .eq('result', 'pending')
+          .lt('first_kickoff', cutoffIso)
+          .order('first_kickoff', { ascending: false })
+          .order('id')
+          .range(from, to),
       'load',
     );
-    for (const bet of bets ?? []) {
+    for (const bet of bets) {
       await attempt(`bet ${bet.id}`, async () => {
         const out = await settleOne({ legs: parseLegs(bet.legs), stakeUnits: 1 }, provider);
         if (out.result === 'pending') return;
