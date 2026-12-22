@@ -1,0 +1,303 @@
+import type { Option } from '../core/forecast.js';
+import { settleMarket } from '../core/markets.js';
+import type { LegResult } from '../core/types.js';
+import { HttpError } from '../errors.js';
+import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
+import { fixtureById, mapFixture, type Fixture } from './matches.js';
+import { enqueueNotification } from './notifications.js';
+
+/**
+ * Points: play money for bets against the house and challenges between members. They can't be cashed out,
+ * sent to someone or swapped for a prize, and must stay that way without a betting licence.
+ */
+
+export const MIN_STAKE = 10;
+export const MAX_STAKE = 5_000;
+export const MAX_PAYOUT = 250_000;
+
+const REFUSALS: Record<string, [number, string, string]> = {
+  P0010: [409, "You don't have enough points for that", 'not_enough_points'],
+  P0011: [409, 'That game has already started', 'game_started'],
+  P0012: [409, 'Someone else took this challenge, or it was withdrawn', 'challenge_taken'],
+  P0013: [400, "You can't accept your own challenge", 'own_challenge'],
+};
+
+async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+  const { data, error } = await getSupabase().rpc(fn, args);
+  const refused = error?.code ? REFUSALS[error.code] : undefined;
+  if (refused) throw new HttpError(...refused);
+  if (error) throw new Error(`${fn}: ${error.message}`);
+  return data as T;
+}
+
+export async function pointsStatus(userId: string) {
+  const [s] = await call<Array<{ balance: number; daily_ready: boolean }>>('points_status', { p_user_id: userId });
+  return { balance: s!.balance, dailyReady: s!.daily_ready };
+}
+
+export async function claimDaily(userId: string) {
+  await call('points_daily', { p_user_id: userId });
+  return pointsStatus(userId);
+}
+
+export interface WantedPick {
+  fixtureId: string;
+  market: string;
+  selection: string;
+}
+
+function optionOf(f: Fixture, want: { market: string; selection: string }): Option {
+  if (f.status !== 'scheduled' || Date.parse(f.kickoff) <= Date.now()) throw new HttpError(...REFUSALS.P0011!);
+  const option = f.options.find((o) => o.market === want.market && o.selection === want.selection);
+  if (!option) throw new HttpError(409, 'That pick is no longer offered', 'odds_changed');
+  return option;
+}
+
+// ── House bets ───────────────────────────────────────────────────────────────
+
+interface WagerLeg extends Option {
+  fixtureId: string;
+  homeTeam: string;
+  awayTeam: string;
+  league: string;
+  kickoff: string;
+  result: LegResult;
+}
+
+const payoutOf = (stake: number, legs: Array<{ odds: number }>) =>
+  Math.min(MAX_PAYOUT, Math.floor(stake * legs.reduce((a, l) => a * l.odds, 1)));
+
+/** Prices come from our own record of the game, never the phone. `odds` is only what the person was shown. */
+export async function placeWager(userId: string, input: { legs: WantedPick[]; stake: number; odds: number }) {
+  const ids = input.legs.map((l) => l.fixtureId);
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Pick each game once');
+  if (!ids.every(isUuid)) throw new HttpError(404, 'Match not found');
+  const rows = unwrap(await getSupabase().from('fixtures').select('*').in('id', ids), 'wager fixtures') ?? [];
+  const legs: WagerLeg[] = input.legs.map((want) => {
+    const row = rows.find((r) => r.id === want.fixtureId);
+    if (!row) throw new HttpError(404, 'Match not found');
+    const f = mapFixture(row);
+    return {
+      ...optionOf(f, want),
+      fixtureId: f.id,
+      homeTeam: f.homeTeam,
+      awayTeam: f.awayTeam,
+      league: f.league,
+      kickoff: f.kickoff,
+      result: 'pending',
+    };
+  });
+  const odds = Math.round(legs.reduce((a, l) => a * l.odds, 1) * 100) / 100;
+  if (odds < input.odds - 0.005) throw new HttpError(409, `The odds are now ${odds.toFixed(2)}. Check and place it again.`, 'odds_changed');
+  const id = await call<string>('place_wager', { p_user_id: userId, p_legs: legs, p_stake: input.stake, p_odds: odds });
+  return { id, odds, stake: input.stake, toReturn: payoutOf(input.stake, legs) };
+}
+
+// ── Challenges ───────────────────────────────────────────────────────────────
+
+/** Stakes that make both sides fair: the likelier side puts in more. */
+export function opponentStake(stake: number, chance: number): number {
+  return Math.max(1, Math.round((stake * (1 - chance)) / chance));
+}
+
+export async function createChallenge(userId: string, input: WantedPick & { stake: number }) {
+  const f = await fixtureById(input.fixtureId);
+  const option = optionOf(f, input);
+  const theirs = opponentStake(input.stake, option.chance);
+  if (theirs > MAX_STAKE) throw new HttpError(400, `They would have to put in ${theirs} points. Try a smaller amount.`);
+  const id = await call<string>('create_challenge', {
+    p_user_id: userId,
+    p_fixture_id: f.id,
+    p_market: option.market,
+    p_selection: option.selection,
+    p_label: option.label,
+    p_stake: input.stake,
+    p_opponent_stake: theirs,
+  });
+  return { id, stake: input.stake, opponentStake: theirs };
+}
+
+export async function acceptChallenge(userId: string, id: string) {
+  if (!isUuid(id)) throw new HttpError(404, 'Challenge not found');
+  const creator = await call<string>('accept_challenge', { p_id: id, p_user_id: userId });
+  await enqueueNotification({
+    userId: creator,
+    type: 'challenge',
+    title: 'Challenge accepted',
+    body: 'Someone took your challenge. It settles after the game.',
+    data: { challengeId: id },
+  }).catch(() => undefined);
+}
+
+export async function cancelChallenge(userId: string, id: string) {
+  if (!isUuid(id) || !(await call<boolean>('cancel_challenge', { p_id: id, p_user_id: userId }))) {
+    throw new HttpError(409, 'Someone has already accepted this challenge', 'challenge_taken');
+  }
+}
+
+const CHALLENGE_COLUMNS =
+  '*, fixtures(home_team, away_team, league, kickoff), users!challenges_creator_id_fkey(handle, display_name), opponent:users!challenges_opponent_id_fkey(handle, display_name)';
+
+type Person = { handle: string | null; display_name: string | null } | null;
+const nameOf = (p: Person) => p?.handle ?? p?.display_name ?? 'Member';
+
+function mapChallenge(r: Record<string, unknown>, viewer?: string) {
+  const f = r.fixtures as { home_team: string; away_team: string; league: string; kickoff: string };
+  const mine = r.creator_id === viewer;
+  const status = String(r.status);
+  return {
+    id: String(r.id),
+    fixtureId: String(r.fixture_id),
+    homeTeam: f.home_team,
+    awayTeam: f.away_team,
+    league: f.league,
+    kickoff: f.kickoff,
+    label: String(r.label),
+    creator: nameOf(r.users as Person),
+    opponent: r.opponent_id ? nameOf(r.opponent as Person) : null,
+    creatorStake: Number(r.creator_stake),
+    opponentStake: Number(r.opponent_stake),
+    mine,
+    status,
+    /** From the viewer's side. */
+    result: status === 'won' || status === 'lost' ? ((status === 'won') === mine ? 'won' : 'lost') : null,
+    createdAt: String(r.created_at),
+  };
+}
+
+/** Challenges anyone can take. Only those on games that haven't started. */
+export async function openChallenges(viewer?: string, fixtureId?: string) {
+  if (fixtureId !== undefined && !isUuid(fixtureId)) throw new HttpError(404, 'Match not found');
+  let q = getSupabase().from('challenges').select(CHALLENGE_COLUMNS).eq('status', 'open');
+  if (fixtureId) q = q.eq('fixture_id', fixtureId);
+  const rows = unwrap(await q.order('created_at', { ascending: false }).limit(100), 'open challenges') ?? [];
+  return rows
+    .map((r) => mapChallenge(r as Record<string, unknown>, viewer))
+    .filter((c) => Date.parse(c.kickoff) > Date.now());
+}
+
+export async function challengeById(id: string, viewer?: string) {
+  const row = isUuid(id)
+    ? unwrap(await getSupabase().from('challenges').select(CHALLENGE_COLUMNS).eq('id', id).maybeSingle(), 'challenge')
+    : null;
+  if (!row) throw new HttpError(404, 'Challenge not found');
+  return mapChallenge(row as Record<string, unknown>, viewer);
+}
+
+export async function myPlays(userId: string) {
+  const sb = getSupabase();
+  const own = async (column: 'creator_id' | 'opponent_id') =>
+    unwrap(await sb.from('challenges').select(CHALLENGE_COLUMNS).eq(column, userId).order('created_at', { ascending: false }).limit(50), 'my challenges') ?? [];
+  const wagers =
+    unwrap(await sb.from('wagers').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(50), 'my wagers') ?? [];
+  return {
+    wagers: wagers.map((w) => ({
+      id: String(w.id),
+      legs: w.legs as WagerLeg[],
+      stake: Number(w.stake),
+      odds: Number(w.odds),
+      toReturn: payoutOf(Number(w.stake), w.legs as WagerLeg[]),
+      result: String(w.result),
+      payout: Number(w.payout),
+      createdAt: String(w.created_at),
+    })),
+    challenges: [...(await own('creator_id')), ...(await own('opponent_id'))]
+      .map((r) => mapChallenge(r as Record<string, unknown>, userId))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  };
+}
+
+// ── Settling ─────────────────────────────────────────────────────────────────
+
+function outcome(f: Fixture, market: string, selection: string): LegResult {
+  if (f.status === 'void') return 'void';
+  if (f.status !== 'finished') return 'pending';
+  return settleMarket(market, selection, { home: f.homeGoals!, away: f.awayGoals!, finished: true });
+}
+
+/** Pays out everything whose games are decided. Each payout can only happen once, so it is safe to repeat. */
+export async function settlePointsPlays(now = new Date()) {
+  const sb = getSupabase();
+  const errors: string[] = [];
+  let settled = 0;
+  const attempt = async (what: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      errors.push(`${what}: ${(err as Error).message}`);
+    }
+  };
+  const tell = (userId: string, title: string, body: string) =>
+    enqueueNotification({ userId, type: 'bet_settled', title, body }).catch(() => undefined);
+
+  await attempt('challenges', async () => {
+    const rows = await fetchAll(
+      (from, to) => sb.from('challenges').select('*').in('status', ['open', 'accepted']).order('created_at').order('id').range(from, to),
+      'challenges load',
+    );
+    const games = await fixturesFor(rows.map((r) => String(r.fixture_id)));
+    for (const c of rows) {
+      await attempt(`challenge ${c.id}`, async () => {
+        const f = games.get(String(c.fixture_id))!;
+        if (c.status === 'open') {
+          if (f.status !== 'scheduled' || Date.parse(f.kickoff) <= now.getTime()) await call('cancel_challenge', { p_id: c.id });
+          return;
+        }
+        const result = outcome(f, String(c.market), String(c.selection));
+        if (result === 'pending' || !(await call<boolean>('settle_challenge', { p_id: c.id, p_result: result }))) return;
+        settled++;
+        const pot = Number(c.creator_stake) + Number(c.opponent_stake);
+        const message = (won: boolean) =>
+          result === 'void' ? 'The game was called off. Your points are back.' : won ? `You won ${pot} points.` : 'This one went the other way.';
+        await tell(String(c.creator_id), `Challenge: ${f.homeTeam} vs ${f.awayTeam}`, message(result === 'won'));
+        await tell(String(c.opponent_id), `Challenge: ${f.homeTeam} vs ${f.awayTeam}`, message(result === 'lost'));
+      });
+    }
+  });
+
+  await attempt('wagers', async () => {
+    const rows = await fetchAll(
+      (from, to) => sb.from('wagers').select('*').eq('result', 'pending').order('created_at').order('id').range(from, to),
+      'wagers load',
+    );
+    const games = await fixturesFor(rows.flatMap((r) => (r.legs as WagerLeg[]).map((l) => l.fixtureId)));
+    for (const w of rows) {
+      await attempt(`wager ${w.id}`, async () => {
+        const legs = (w.legs as WagerLeg[]).map((l) => ({ ...l, result: outcome(games.get(l.fixtureId)!, l.market, l.selection) }));
+        const live = legs.filter((l) => l.result !== 'void');
+        const result = live.some((l) => l.result === 'lost')
+          ? 'lost'
+          : live.some((l) => l.result === 'pending')
+            ? 'pending'
+            : live.length
+              ? 'won'
+              : 'void';
+        if (result === 'pending') return;
+        const stake = Number(w.stake);
+        const payout = result === 'lost' ? 0 : payoutOf(stake, live);
+        if (!(await call<boolean>('settle_wager', { p_id: w.id, p_legs: legs, p_result: result, p_payout: payout }))) return;
+        settled++;
+        await tell(
+          String(w.user_id),
+          `Points bet ${result}`,
+          result === 'won' ? `You won ${payout} points.` : result === 'void' ? 'Called off. Your points are back.' : `${stake} points lost.`,
+        );
+      });
+    }
+  });
+  return { settled, errors };
+}
+
+async function fixturesFor(ids: string[]): Promise<Map<string, Fixture>> {
+  const unique = [...new Set(ids)];
+  const out = new Map<string, Fixture>();
+  for (let i = 0; i < unique.length; i += 100) {
+    const rows = unwrap(await getSupabase().from('fixtures').select('*').in('id', unique.slice(i, i + 100)), 'fixtures for settling') ?? [];
+    for (const r of rows) out.set(String(r.id), mapFixture(r));
+  }
+  return out;
+}
+
+export async function pointsInsights(days: number) {
+  return call<Record<string, unknown>>('points_insights', { p_days: days });
+}

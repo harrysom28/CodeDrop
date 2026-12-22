@@ -11,6 +11,7 @@ import { accountPageRouter } from './routes/accountPage.js';
 import { adminRouter } from './routes/admin.js';
 import { betsRouter } from './routes/bets.js';
 import { convertRouter } from './routes/convert.js';
+import { matchesRouter } from './routes/matches.js';
 import { meRouter } from './routes/me.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { playRouter } from './routes/play.js';
@@ -65,8 +66,8 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use('/dev/login', authLimit);
   app.use('/rooms', strict);
 
-  app.use(['/feed', '/picks', '/spotted', '/convert', '/rooms'], playGate);
-  app.post(['/me/bets', '/me/subscriptions'], playGate);
+  app.use(['/feed', '/picks', '/spotted', '/convert', '/rooms', '/matches', '/challenges'], playGate);
+  app.post(['/me/bets', '/me/subscriptions', '/me/points/daily', '/me/wagers'], playGate);
 
   app.get('/health', async (_req, res) => {
     const dbOk = await checkDbHealth();
@@ -102,6 +103,7 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use(betsRouter(deps.registry));
   app.use(convertRouter(deps.registry));
   app.use(roomsRouter());
+  app.use(matchesRouter());
   app.use(walletRouter());
   app.use(adminRouter());
   app.use('/picks', picksRouter(deps.registry));

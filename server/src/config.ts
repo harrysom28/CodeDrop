@@ -48,6 +48,14 @@ const Env = z.object({
 
   /** api-sports.io / API-Football key. Without it, settlement stays pending. */
   API_FOOTBALL_KEY: z.string().optional(),
+  /**
+   * API-Football league ids the match agent covers. Default: Premier League, Championship, La Liga,
+   * Serie A, Bundesliga, Ligue 1, Eredivisie, Primeira Liga, Champions League, Europa League, NPFL.
+   */
+  MATCH_LEAGUES: z
+    .string()
+    .default('39,40,140,135,78,61,88,94,2,3,399')
+    .transform((s) => s.split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0)),
 
   CORS_ORIGINS: z
     .string()

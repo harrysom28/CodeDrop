@@ -7,6 +7,7 @@ export const NOTIFICATION_TYPES = [
   'room_live',
   'mention',
   'escrow',
+  'challenge',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

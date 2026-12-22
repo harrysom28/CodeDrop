@@ -214,7 +214,7 @@ async function columnsWithEmbeds(select: string | null, table: string): Promise<
   const plain: string[] = [];
   const embeds: string[] = [];
   for (const part of (select ?? '*').match(/[^,(]+(?:\([^)]*\))?/g) ?? []) {
-    const [, other, fk, cols] = /^\s*(\w+)(?:!(\w+))?\((.*)\)$/s.exec(part) ?? [];
+    const [, alias, other, fk, cols] = /^\s*(?:(\w+):)?(\w+)(?:!(\w+))?\((.*)\)$/s.exec(part) ?? [];
     if (!other) {
       plain.push(part);
       continue;
@@ -230,7 +230,7 @@ async function columnsWithEmbeds(select: string | null, table: string): Promise<
     const { own, col } = links[0]!;
     const row = `select ${columns(cols!)} from public.${ident(other)} e where ${own ? `e.id = t.${ident(col)}` : `e.${ident(col)} = t.id`}`;
     embeds.push(
-      own ? `(select to_json(r) from (${row}) r) as ${ident(other)}` : `(select coalesce(json_agg(r), '[]') from (${row}) r) as ${ident(other)}`,
+      own ? `(select to_json(r) from (${row}) r) as ${ident(alias ?? other)}` : `(select coalesce(json_agg(r), '[]') from (${row}) r) as ${ident(alias ?? other)}`,
     );
   }
   return [columns(plain.join(',')), ...embeds].join(', ');
@@ -263,7 +263,8 @@ const postgrest: typeof fetch = async (input, init) => {
       const fn = path.slice(4);
       const args = Object.entries(body ?? {});
       const call = `public.${ident(fn)}(${args.map(([k], i) => `${ident(k)} => $${i + 1}`)})`;
-      const values = args.map(([, v]) => v);
+      // A list of objects is a jsonb argument; pg would send any array as a Postgres array.
+      const values = args.map(([, v]) => (Array.isArray(v) && v.some((x) => typeof x === 'object') ? JSON.stringify(v) : v));
       const [meta] = await sql<{ proretset: boolean }>(
         `select proretset from pg_proc where proname = $1 and pronamespace = 'public'::regnamespace`,
         [fn],
