@@ -61,6 +61,14 @@ test('convert reports per-leg availability against a target catalogue', async ()
   assert.match(result.note, /1 of 2/);
 });
 
+test('without a target catalogue it says availability is unknown, in words meant for users', async () => {
+  const result = await convertCode({ code: 'ABC123', from: 'sportybet', to: 'bet9ja' }, { registry: registry() });
+  assert.equal(result.availabilityChecked, false);
+  assert.equal(result.legs.length, 2);
+  assert.match(result.note, /can't create a Bet9ja code yet/);
+  assert.doesNotMatch(result.note, /TODO|catalogue/i);
+});
+
 test('convert rejects same bookie and missing codes', async () => {
   await assert.rejects(() => convertCode({ code: 'X', from: 'sportybet', to: 'sportybet' }, { registry: registry() }), HttpError);
   const empty = new ResolverRegistry(

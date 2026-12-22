@@ -3,6 +3,7 @@ type EventName =
   | 'pick_locked'
   | 'copy_opened'
   | 'copy_completed'
+  | 'convert_read'
   | 'bookie_opened'
   | 'follow'
   | 'room_joined'
