@@ -19,6 +19,11 @@ const Env = z.object({
   TELEGRAM_API_ID: z.coerce.number().optional(),
   TELEGRAM_API_HASH: z.string().optional(),
   TELEGRAM_SESSION: z.string().default(''),
+  /** More reader accounts, comma-separated. Channels are shared out and readers cover for each other. */
+  TELEGRAM_EXTRA_SESSIONS: z
+    .string()
+    .default('')
+    .transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
   TELEGRAM_JOIN_PER_RUN: z.coerce.number().default(10),
 
   SPORTYBET_SHARE_URL: z.string().optional(),

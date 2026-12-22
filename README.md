@@ -28,13 +28,13 @@ npm run dev                   # API on :4000
 
 1. Use a **dedicated** Telegram account (separate SIM), not a personal one.
 2. Get `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` from <https://my.telegram.org> → API development tools.
-3. `npm run telegram:login` → put the printed session in `TELEGRAM_SESSION`.
+3. `npm run telegram:login` logs in and saves the session to `.env`. To add a second reader account: `npm run telegram:login -- --extra`. Channels are shared out between readers, and one covers for another that is offline or rate-limited.
 4. Add channels: `POST /admin/channels {"usernames": ["@channel1", ...]}` (admin user).
 5. `npm run telegram:join` a few times a day. It joins at most 10 per run, slowly, to avoid Telegram limits.
 6. `npm run telegram:listen` runs forever under pm2 or Docker on the server. It only saves codes, to `found_codes`.
 7. `npm run worker` decodes them. Run exactly one worker.
 
-Saved codes are retried for 24 hours if a bookie or Manage Bet Codes is down. After downtime the listener reads back up to 24 hours of missed posts. To see where codes end up: `select bookie, status, count(*) from found_codes group by 1, 2;`
+Saved codes are retried for 24 hours if a bookie or Manage Bet Codes is down. After downtime the listener reads back up to 24 hours of missed posts and edits. A code edited out of a post is dropped if its games hadn't started; after kickoff it stays on the channel's record. To see where codes end up: `select bookie, status, count(*) from found_codes group by 1, 2;`
 
 Only public channels are read. A channel's proven owner (or an admin) can remove it with `POST /channels/:username/opt-out`, which erases what we hold and refuses anything new.
 
