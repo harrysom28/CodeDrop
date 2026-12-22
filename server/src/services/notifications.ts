@@ -74,7 +74,7 @@ export async function enqueueNotification(input: {
 }): Promise<{ created: boolean; pushed: boolean; reason?: string }> {
   const sb = getSupabase();
   const user = unwrap(
-    await sb.from('users').select('id, push_prefs, expo_push_tokens').eq('id', input.userId).maybeSingle(),
+    await sb.from('users').select('id, push_prefs, expo_push_tokens, break_until').eq('id', input.userId).maybeSingle(),
     'notifications user lookup',
   );
   if (!user) return { created: false, pushed: false, reason: 'user_missing' };
@@ -94,7 +94,14 @@ export async function enqueueNotification(input: {
     }
   }
 
-  const quiet = inQuietHours(prefs, input.now);
+  const now = input.now ?? new Date();
+  const onBreak = Boolean(user.break_until) && new Date(String(user.break_until)) > now;
+  // During a break nothing that invites betting is sent; the rest waits quietly in the app.
+  if (onBreak && ['tipster_pick', 'room_live', 'mention'].includes(input.type)) {
+    return { created: false, pushed: false, reason: 'on_break' };
+  }
+
+  const quiet = onBreak || inQuietHours(prefs, input.now);
   const nowIso = new Date().toISOString();
   const doc = unwrapOne(
     await sb

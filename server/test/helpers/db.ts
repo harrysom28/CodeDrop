@@ -109,12 +109,12 @@ export async function sqlAs(role: 'anon' | 'authenticated', text: string) {
 }
 
 /** Create a user; Supabase Auth identities need a matching auth.users row. */
-export async function createUser(fields: Record<string, unknown> = {}): Promise<{ id: string }> {
+/** An onboarded adult unless told otherwise. */
+export async function createUser(overrides: Record<string, unknown> = {}): Promise<{ id: string }> {
+  const fields: Record<string, unknown> = { over18_confirmed: true, ...overrides };
   const keys = Object.keys(fields);
   const [row] = await sql<{ id: string }>(
-    keys.length
-      ? `insert into public.users (${keys.map(ident)}) values (${keys.map((_, i) => `$${i + 1}`)}) returning id`
-      : 'insert into public.users default values returning id',
+    `insert into public.users (${keys.map(ident)}) values (${keys.map((_, i) => `$${i + 1}`)}) returning id`,
     Object.values(fields),
   );
   return row!;

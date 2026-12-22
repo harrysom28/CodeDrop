@@ -40,6 +40,8 @@ Only public channels are read. A channel's proven owner (or an admin) can remove
 
 ## API
 
+Betting routes also need the 18+ confirmation, no active break and time left today; otherwise 403 with a `code`.
+
 Auth: `AUTH_MODE=dev` → send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` → `Authorization: Bearer <Supabase access token>` (creates the user on first request). Setup steps: `supabase/README.md`.
 
 | Method | Path | What |
@@ -52,6 +54,11 @@ Auth: `AUTH_MODE=dev` → send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` �
 | DELETE | `/me` | Delete the account: erases personal data and login, keeps locked picks without a name |
 | GET | `/account/delete` | Public web page to delete an account without the app |
 | POST | `/convert` | `{code, from, to}` — resolve slip; per-leg availability on target (auth required) |
+| GET | `/me/play` | Break, time and stake limits, and whether betting screens are blocked |
+| POST | `/me/activity` | App check-in, once a minute while open; counts today's time |
+| POST | `/me/play-limits` | `{weeklyStakeNaira?, dailyMinutes?}` — tightening is instant, loosening takes 24h |
+| POST | `/me/break` | `{days: 1\|7\|30}` — can be extended, never shortened |
+| POST | `/spotted/:id/copy` | Record a copy of a spotted code and return it |
 | POST | `/me/bets` | Track a bet by code `{code, bookie, stakeNaira, source}` |
 | GET | `/me/bets?status=open\|settled` | User bet list |
 | GET | `/me/bets/summary?month=YYYY-MM` | P/L split + insight line |
@@ -97,7 +104,7 @@ npm install
 npx expo start
 ```
 
-Tabs: Feed · Rooms · Leaders · Convert · Me. With `EXPO_PUBLIC_AUTH_MODE=dev` any email signs in through `POST /dev/login`; with `supabase` the app emails a one-time code. Keep it in step with the server's `AUTH_MODE`.
+Tabs: Feed · Rooms · Leaders · Convert · Me. With `EXPO_PUBLIC_AUTH_MODE=dev` any email signs in through `POST /dev/login` (development builds only; release builds always use `supabase`); with `supabase` the app emails a one-time code. Keep it in step with the server's `AUTH_MODE`.
 
 ```bash
 cd app && eas build --profile preview

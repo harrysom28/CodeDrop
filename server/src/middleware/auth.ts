@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { authMode, config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { getSupabase, isUuid } from '../supabase.js';
+import { assertCanPlay } from '../services/playLimits.js';
 import { upsertSupabaseUser, type AuthIdentity } from '../services/users.js';
 
 export { HttpError };
@@ -77,6 +78,16 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
 export function requireUser(req: Request, _res: Response, next: NextFunction) {
   if (!req.userId) return next(new HttpError(401, 'Sign in required'));
   next();
+}
+
+/** For betting content and actions: signed-in people must be 18+, not on a break, and within today's time. */
+export async function playGate(req: Request, _res: Response, next: NextFunction) {
+  try {
+    if (req.userId) await assertCanPlay(req.userId);
+    next();
+  } catch (err) {
+    next(err);
+  }
 }
 
 export function requireAdmin(req: Request, _res: Response, next: NextFunction) {

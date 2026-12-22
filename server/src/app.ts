@@ -6,13 +6,14 @@ import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
 import { config } from './config.js';
 import { HttpError } from './errors.js';
-import { authenticate } from './middleware/auth.js';
+import { authenticate, playGate } from './middleware/auth.js';
 import { accountPageRouter } from './routes/accountPage.js';
 import { adminRouter } from './routes/admin.js';
 import { betsRouter } from './routes/bets.js';
 import { convertRouter } from './routes/convert.js';
 import { meRouter } from './routes/me.js';
 import { notificationsRouter } from './routes/notifications.js';
+import { playRouter } from './routes/play.js';
 import { picksRouter } from './routes/picks.js';
 import { roomsRouter } from './routes/rooms.js';
 import { socialRouter } from './routes/social.js';
@@ -64,6 +65,9 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use('/dev/login', authLimit);
   app.use('/rooms', strict);
 
+  app.use(['/feed', '/picks', '/spotted', '/convert', '/rooms'], playGate);
+  app.post(['/me/bets', '/me/subscriptions'], playGate);
+
   app.get('/health', async (_req, res) => {
     const dbOk = await checkDbHealth();
     let lastSettlement: string | null = null;
@@ -94,6 +98,7 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use(accountPageRouter());
   app.use(meRouter());
   app.use(notificationsRouter());
+  app.use(playRouter());
   app.use(betsRouter(deps.registry));
   app.use(convertRouter(deps.registry));
   app.use(roomsRouter());
@@ -104,7 +109,7 @@ export function createApp(deps: { registry: ResolverRegistry }) {
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) return res.status(400).json({ error: 'Invalid request', issues: err.issues });
-    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     if (err instanceof ResolverUnavailableError) {
       return res.status(503).json({ error: "We couldn't reach the bookie just now. Try again shortly." });
     }

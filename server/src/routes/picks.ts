@@ -7,6 +7,7 @@ import { mapPick } from '../mappers.js';
 import { requireUser } from '../middleware/auth.js';
 import { enqueueNotification } from '../services/notifications.js';
 import { buildLockedPick, PickRejected, presentPick } from '../services/picks.js';
+import { rethrowStakeLimit } from '../services/playLimits.js';
 import { hasActiveSubscription } from '../services/subscriptions.js';
 import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
 import type { ResolverRegistry } from '../core/bookies/registry.js';
@@ -181,6 +182,10 @@ export function picksRouter(registry: ResolverRegistry) {
       throw new HttpError(409, 'Copy closed: games have started or pick not found');
     }
 
+    if (row.code && row.bookie && body.bookie !== row.bookie) {
+      throw new HttpError(400, 'This code only works on the bookie it came from');
+    }
+
     const isOwner = req.userId === String(row.tipster_id);
     if (row.visibility === 'vip' && !isOwner) {
       const ok = await hasActiveSubscription(req.userId, String(row.tipster_id));
@@ -195,11 +200,12 @@ export function picksRouter(registry: ResolverRegistry) {
       p_stake_naira: body.stakeNaira ?? null,
     });
     if (error) {
+      rethrowStakeLimit(error);
       if (error.code === 'P0001') throw new HttpError(409, 'Copy closed: games have started or pick not found');
       throw new Error(`record_pick_copy: ${error.message}`);
     }
     const copy = (data as Array<{ copy_count: number; bet_id: string | null }>)[0]!;
-    res.json({ copyCount: copy.copy_count, betId: copy.bet_id ?? undefined });
+    res.json({ copyCount: copy.copy_count, betId: copy.bet_id ?? undefined, code: row.code ?? null, bookie: row.bookie ?? null });
   });
 
   return r;
