@@ -1,6 +1,7 @@
 import { Api } from 'telegram';
 import { NewMessage, type NewMessageEvent } from 'telegram/events/index.js';
 import pino from 'pino';
+import { config } from '../config.js';
 import { connectDb } from '../db.js';
 import { getSupabase, unwrap } from '../supabase.js';
 import { telegramClient } from './client.js';
@@ -57,6 +58,7 @@ setInterval(() => {
   })().catch((err) => log.error({ err }, 'heartbeat failed'));
 }, 60_000);
 
+if (!config.TELEGRAM_SESSION) throw new Error('Set TELEGRAM_SESSION first: npm run telegram:login');
 const client = telegramClient();
 await client.connect();
 log.info('connected to Telegram');

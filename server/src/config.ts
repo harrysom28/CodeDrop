@@ -76,7 +76,30 @@ const Env = z.object({
   SMILE_PARTNER_ID: z.string().optional(),
 });
 
-export const config = Env.parse(process.env);
+/** Settings a live server can't run safely without. */
+function missingInProduction(c: z.infer<typeof Env>): string[] {
+  const missing: string[] = [];
+  if (!c.SUPABASE_URL) missing.push('SUPABASE_URL');
+  if (!c.SUPABASE_SECRET_KEY && !c.SUPABASE_SERVICE_ROLE_KEY) missing.push('SUPABASE_SECRET_KEY');
+  if (!c.SUPABASE_PUBLISHABLE_KEY) missing.push('SUPABASE_PUBLISHABLE_KEY');
+  if (c.AUTH_MODE !== 'supabase') missing.push('AUTH_MODE=supabase');
+  return missing;
+}
+
+/**
+ * Reads settings from environment variables. An empty value counts as not set, so `KEY=` can't stand
+ * in for a secret. Refuses to start in production when something essential is missing.
+ */
+export function parseConfig(env: Record<string, string | undefined>) {
+  const parsed = Env.parse(Object.fromEntries(Object.entries(env).filter(([, v]) => v?.trim())));
+  if (parsed.NODE_ENV === 'production') {
+    const missing = missingInProduction(parsed);
+    if (missing.length) throw new Error(`Refusing to start in production. Set: ${missing.join(', ')}`);
+  }
+  return parsed;
+}
+
+export const config = parseConfig(process.env);
 export type Config = typeof config;
 
 export function supabaseSecretKey(): string | undefined {

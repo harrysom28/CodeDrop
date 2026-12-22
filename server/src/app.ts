@@ -33,7 +33,8 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use(helmet());
   app.use(
     cors({
-      origin: config.CORS_ORIGINS.length ? config.CORS_ORIGINS : true,
+      // The mobile app and our own pages don't need CORS, so in production no list means no other sites.
+      origin: config.CORS_ORIGINS.length ? config.CORS_ORIGINS : config.NODE_ENV !== 'production',
       credentials: true,
     }),
   );
