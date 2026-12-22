@@ -1,4 +1,4 @@
-import { Body, Button, Card, FooterNote, IconButton, Mono, Screen, Tick, Title } from '@/components/ui';
+import { Body, Button, Card, Chip, FooterNote, IconButton, Mono, Screen, Tick, Title } from '@/components/ui';
 import { track } from '@/lib/analytics';
 import { ApiError, apiPost } from '@/lib/api';
 import { openBookie } from '@/lib/copy';
@@ -7,7 +7,8 @@ import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import { BOOKIES, BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 
@@ -37,6 +38,21 @@ export default function Convert() {
   const mine = useSession((s) => s.user?.favouriteBookies) as Bookie[] | undefined;
   const [from, setFrom] = useState<Bookie>(mine?.[0] ?? 'sportybet');
   const [to, setTo] = useState<Bookie>(mine?.[1] ?? (from === 'bet9ja' ? 'sportybet' : 'bet9ja'));
+
+  // "Use it on another bookie" on a card arrives here with the code filled in.
+  const link = useLocalSearchParams<{ code?: string; from?: string }>();
+  useEffect(() => {
+    const bookie = BOOKIES.find((b) => b === link.from);
+    if (!link.code || !bookie) return;
+    setResult(null);
+    setCode(link.code.replace(/[^a-z0-9]/gi, '').slice(0, 16).toUpperCase());
+    setFrom(bookie);
+    setTo(mine?.find((b) => b !== bookie) ?? (bookie === 'bet9ja' ? 'sportybet' : 'bet9ja'));
+    // Used up, so tapping the same link again fills the form again.
+    router.setParams({ code: undefined, from: undefined });
+    // Only when a new link arrives, not when the profile refreshes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link.code, link.from]);
 
   if (result) return <Checklist slip={result} onNew={() => { setResult(null); setCode(''); }} />;
   return (
@@ -129,28 +145,9 @@ function SlipForm({
         </View>
         {picking ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-            {bookies.map((b) => {
-              const on = b === (picking === 'from' ? from : to);
-              return (
-                <Pressable
-                  key={b}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  onPress={() => choose(b)}
-                  style={{
-                    minHeight: theme.tap,
-                    paddingHorizontal: 14,
-                    justifyContent: 'center',
-                    borderRadius: theme.radius.pill,
-                    borderWidth: 1,
-                    borderColor: on ? theme.accentBorder : theme.border,
-                    backgroundColor: on ? theme.accentSurface : theme.surface,
-                  }}
-                >
-                  <Text style={{ color: on ? theme.accent : theme.text, fontFamily: theme.font.uiMed }}>{BOOKIE_LABELS[b]}</Text>
-                </Pressable>
-              );
-            })}
+            {bookies.map((b) => (
+              <Chip key={b} label={BOOKIE_LABELS[b]} on={b === (picking === 'from' ? from : to)} onPress={() => choose(b)} />
+            ))}
           </View>
         ) : null}
 

@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
+import { betText, startsIn } from '../src/lib/slipText.ts';
+import { readableOn, teamColor, teamInitials } from '../src/lib/teams.ts';
 import { bookieLink } from '@codedrop/shared';
 
 function fakeKeychain() {
@@ -59,4 +61,34 @@ test('a booking code is found in whatever was copied', () => {
 
 test('a code is never put in a link for the wrong bookie', () => {
   assert.equal(bookieLink('sportybet'), 'https://www.sportybet.com/ng/');
+});
+
+test('a bet reads in plain words, and unknown markets keep the bookie\'s wording', () => {
+  const bet = (market, selection) => betText({ homeTeam: 'Enyimba', awayTeam: 'Remo Stars', market, selection, odds: 2 });
+  assert.equal(bet('1X2', 'Home'), 'Enyimba to win');
+  assert.equal(bet('Match Result', '2'), 'Remo Stars to win');
+  assert.equal(bet('1X2', 'X'), 'Draw');
+  assert.equal(bet('Double Chance', 'Home or Draw'), 'Enyimba or draw');
+  assert.equal(bet('Over/Under', 'Over 2.5'), 'Over 2.5 goals');
+  assert.equal(bet('Over/Under 2.5', 'Under'), 'Under 2.5 goals');
+  assert.equal(bet('Both Teams To Score', 'No'), 'Not both teams to score');
+  // Each of these is a different bet from the one it resembles.
+  assert.equal(bet('1st Half - 1X2', 'Home'), '1st Half - 1X2: Home');
+  assert.equal(bet('Corners Over/Under', 'Over 2.5'), 'Corners Over/Under: Over 2.5');
+  assert.equal(bet('Over/Under 2.5', 'Over 3.5'), 'Over/Under 2.5: Over 3.5');
+  assert.equal(bet('Over/Under', 'Over'), 'Over/Under: Over');
+});
+
+test('time to kickoff', () => {
+  const at = (mins) => startsIn(new Date(mins * 60_000), 0);
+  assert.deepEqual([at(-1), at(0), at(45), at(60), at(299), at(26 * 60), at(48 * 60)],
+    ['Started', 'Started', 'Starts in 45m', 'Starts in 1h', 'Starts in 4h 59m', 'Starts in 1d 2h', 'Starts in 2d']);
+});
+
+test('team colours are stable and initials stay readable on them', () => {
+  assert.equal(teamColor('Chelsea FC'), teamColor('Chelsea'));
+  assert.match(teamColor('Some Unknown Club'), /^#[0-9A-F]{6}$/i);
+  assert.equal(teamColor('Some Unknown Club'), teamColor('Some Unknown Club'));
+  assert.deepEqual([teamInitials('Arsenal'), teamInitials('Manchester United'), teamInitials('')], ['ARS', 'MU', '?']);
+  assert.deepEqual([readableOn('#F1F1F1'), readableOn('#1B4DB1')], ['#0C0F0E', '#FFFFFF']);
 });

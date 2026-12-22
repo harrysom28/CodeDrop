@@ -1,39 +1,10 @@
-import { Body, Button, FooterNote, Screen, Tick, Title } from '@/components/ui';
+import { Body, Button, Chip, FooterNote, Screen, Tick, Title } from '@/components/ui';
 import { LEAGUES, MAX_FAVOURITE_CLUBS, POPULAR_CLUBS } from '@/lib/clubs';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import { router, Stack } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-
-function Chip({
-  label,
-  on,
-  onPress,
-}: {
-  label: string;
-  on: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: on }}
-      onPress={onPress}
-      style={{
-        minHeight: theme.tap,
-        paddingHorizontal: 14,
-        borderRadius: theme.radius.pill,
-        borderWidth: 1,
-        borderColor: on ? theme.accentBorder : theme.border,
-        backgroundColor: on ? theme.accentSurface : theme.surface,
-        justifyContent: 'center',
-      }}
-    >
-      <Text style={{ color: on ? theme.accent : theme.text, fontFamily: theme.font.uiMed }}>{label}</Text>
-    </Pressable>
-  );
-}
 
 export default function AgeScreen() {
   const [over18, setOver18] = useState(false);

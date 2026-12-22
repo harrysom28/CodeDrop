@@ -19,6 +19,7 @@ export default function TabsLayout() {
       screenOptions={{
         headerStyle: { backgroundColor: theme.bg },
         headerTintColor: theme.text,
+        headerTitleStyle: { fontFamily: theme.font.uiSemi },
         headerShadowVisible: false,
         tabBarStyle: {
           backgroundColor: theme.surface,
@@ -33,6 +34,7 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Feed',
+          headerShown: false,
           tabBarIcon: ({ focused }) => <TabIcon name="feed" focused={focused} />,
           tabBarLabel: ({ focused }) => <Label name="Feed" focused={focused} />,
         }}
