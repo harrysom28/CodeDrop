@@ -1,4 +1,4 @@
-import { Body, Button, Card, Mono, Screen, Title } from '@/components/ui';
+import { Body, Button, Card, Chip, Mono, Screen, Title } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 import { track } from '@/lib/analytics';
 import { theme } from '@/theme';
@@ -56,35 +56,16 @@ export default function PostPick() {
         style={input}
       />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-        {BOOKIES.map((b) => {
-          const active = bookie === b;
-          return (
-            <Pressable
-              key={b}
-              onPress={() => setBookie(b)}
-              style={{
-                minHeight: 38,
-                paddingHorizontal: 12,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: active ? theme.accentBorder : theme.border,
-                backgroundColor: active ? theme.accentSurface : theme.surface,
-                justifyContent: 'center',
-              }}
-            >
-              <Text style={{ color: active ? theme.accent : theme.text, fontFamily: theme.font.uiMed, fontSize: 13 }}>
-                {BOOKIE_LABELS[b]}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {BOOKIES.map((b) => (
+            <Chip key={b} label={BOOKIE_LABELS[b]} on={bookie === b} onPress={() => setBookie(b)} />
+          ))}
       </View>
       <View style={{ marginTop: 12 }}>
-        <Button label="Load legs" onPress={() => void preview()} />
+        <Button label="Check the code" variant="outline" onPress={() => void preview()} />
       </View>
       {legs ? (
         <Card style={{ marginTop: 12 }}>
-          <Mono>{odds?.toFixed(2)} total odds · {legs.length} legs</Mono>
+          <Mono>{odds?.toFixed(2)} total odds · {legs.length} games</Mono>
         </Card>
       ) : null}
       <Body style={{ marginTop: 16 }}>Stake</Body>

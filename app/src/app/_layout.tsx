@@ -85,7 +85,7 @@ export default function RootLayout() {
             <Stack.Screen name="pick/[id]" options={{ title: 'Slip' }} />
             <Stack.Screen name="tipster/[id]" options={{ title: 'Tipster' }} />
             <Stack.Screen name="bets" options={{ title: 'My bets' }} />
-            <Stack.Screen name="claim" options={{ title: 'Claim your profile' }} />
+            <Stack.Screen name="claim" options={{ title: 'Claim your channel' }} />
             <Stack.Screen name="badge" options={{ title: 'Verification' }} />
             <Stack.Screen name="limits" options={{ title: 'Limits & take a break' }} />
             <Stack.Screen name="settings" options={{ title: 'Settings' }} />

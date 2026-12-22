@@ -1,4 +1,4 @@
-import { Body, Button, Card, Mono, Screen, Title } from '@/components/ui';
+import { Body, Button, Card, Mono, Screen } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 import { theme } from '@/theme';
 import { useState } from 'react';
@@ -12,7 +12,6 @@ export default function Claim() {
 
   return (
     <Screen>
-      <Title style={{ fontSize: 22 }}>Claim your channel</Title>
       <Body style={{ marginTop: 8 }}>
         Spotted history stays labelled and is never mixed into the leaderboard. Public channels only.
       </Body>

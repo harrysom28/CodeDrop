@@ -4,10 +4,12 @@ import { track } from '@/lib/analytics';
 import { theme } from '@/theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 export default function Leaders() {
   const qc = useQueryClient();
+  const [followed, setFollowed] = useState<string[]>([]);
   const q = useQuery({
     queryKey: ['leaderboard'],
     queryFn: () =>
@@ -25,7 +27,10 @@ export default function Leaders() {
   const follow = useMutation({
     mutationFn: (id: string) => apiPost(`/follows/${id}`),
     onMutate: () => track('follow'),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['leaderboard'] }),
+    onSuccess: (_, id) => {
+      setFollowed((f) => [...f, id]);
+      void qc.invalidateQueries({ queryKey: ['tipster', id] });
+    },
   });
 
   if (q.isLoading) return <Loading />;
@@ -35,27 +40,39 @@ export default function Leaders() {
     <Screen style={{ paddingHorizontal: 0 }}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>
         <Body muted>
-          Ranked on adjusted ROI after 100 settled picks. A lucky weekend cannot jump a long honest record.
+          Ranked on adjusted return. It takes 100 settled picks to get in, and shorter records are marked down, so one lucky weekend can't top the table.
         </Body>
         {!q.data?.items.length ? (
           <Empty title="Nobody ranked yet" body="ID-verified tipsters appear after 100 settled locked picks." />
         ) : (
           q.data.items.map((row) => (
-            <Pressable key={row.tipsterId} onPress={() => router.push(`/tipster/${row.tipsterId}`)}>
-              <Card style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Mono style={{ width: 28, color: theme.accent }}>{row.rank}</Mono>
+            <Card key={row.tipsterId} style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push(`/tipster/${row.tipsterId}`)}
+                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+              >
+                <Mono style={{ width: 28, fontSize: 20, color: row.rank <= 3 ? theme.text : theme.textMuted }}>{row.rank}</Mono>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi }}>
+                  <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 15 }}>
                     {row.tipster?.handle ?? row.tipster?.displayName ?? 'tipster'}
                   </Text>
-                  <Body muted>
-                    {row.settled} picks · CLV {row.avgClv != null ? `${(row.avgClv * 100).toFixed(1)}%` : '—'}
+                  <Body muted style={{ fontSize: 13 }}>
+                    {row.settled} picks{row.avgClv != null ? ` · Beat close ${(row.avgClv * 100).toFixed(1)}%` : ''}
                   </Body>
                 </View>
-                <Mono style={{ color: theme.accent }}>{(row.adjustedRoi * 100).toFixed(1)}%</Mono>
-                <Button label="Follow" variant="outline" onPress={() => follow.mutate(row.tipsterId)} />
-              </Card>
-            </Pressable>
+                <Mono style={{ fontSize: 18, color: row.adjustedRoi >= 0 ? theme.accent : theme.loss }}>
+                  {row.adjustedRoi > 0 ? '+' : ''}
+                  {(row.adjustedRoi * 100).toFixed(1)}%
+                </Mono>
+              </Pressable>
+              <Button
+                label={followed.includes(row.tipsterId) ? 'Following' : 'Follow'}
+                variant="outline"
+                disabled={followed.includes(row.tipsterId)}
+                onPress={() => follow.mutate(row.tipsterId)}
+              />
+            </Card>
           ))
         )}
       </ScrollView>
