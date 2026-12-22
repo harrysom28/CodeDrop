@@ -1,4 +1,4 @@
-import { Body, Button, FooterNote, Screen, Title } from '@/components/ui';
+import { Body, Button, FooterNote, Screen, Tick, Title } from '@/components/ui';
 import { LEAGUES, MAX_FAVOURITE_CLUBS, POPULAR_CLUBS } from '@/lib/clubs';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
@@ -70,7 +70,6 @@ export default function AgeScreen() {
     <Screen style={{ paddingHorizontal: 0 }}>
       <Stack.Screen
         options={{
-          title: 'Age',
           headerRight: () => (
             <Pressable
               accessibilityRole="button"
@@ -103,10 +102,13 @@ export default function AgeScreen() {
               borderColor: over18 ? theme.accentBorder : theme.border,
               backgroundColor: over18 ? theme.accentSurface : theme.surface,
               padding: 12,
-              justifyContent: 'center',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
             }}
           >
-            <Text style={{ fontFamily: theme.font.uiMed, color: theme.text }}>I confirm I am 18 or older</Text>
+            <Tick on={over18} />
+            <Text style={{ flex: 1, fontFamily: theme.font.uiMed, color: theme.text }}>I confirm I am 18 or older</Text>
           </Pressable>
 
           <Text style={{ marginTop: 28, fontFamily: theme.font.uiSemi, color: theme.text, fontSize: 16 }}>

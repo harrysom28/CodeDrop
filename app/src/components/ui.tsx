@@ -1,6 +1,7 @@
 import { theme } from '@/theme';
 import { Link } from 'expo-router';
 import type { ReactNode } from 'react';
+import Svg, { Path } from 'react-native-svg';
 import {
   ActivityIndicator,
   Pressable,
@@ -100,6 +101,30 @@ export function Button({
     >
       <Text style={{ fontFamily: theme.font.uiSemi, fontSize: 15, color: disabled ? theme.textMuted : color }}>{label}</Text>
     </Pressable>
+  );
+}
+
+/** The box of a checkbox row. The row itself carries the checkbox role. */
+export function Tick({ on }: { on: boolean }) {
+  return (
+    <View
+      style={{
+        width: 24,
+        height: 24,
+        borderRadius: 7,
+        borderWidth: on ? 0 : 1.5,
+        borderColor: theme.textMuted,
+        backgroundColor: on ? theme.accent : 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {on ? (
+        <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+          <Path d="M3.5 8.5l3 3 6-7" stroke={theme.accentOn} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      ) : null}
+    </View>
   );
 }
 

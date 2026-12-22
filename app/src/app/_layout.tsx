@@ -74,12 +74,12 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
-          <Stack.Screen name="(onboarding)" options={{ headerShown: false }} />
+          <Stack.Screen name="(onboarding)" options={{ title: 'Sign in', headerShown: false }} />
           <Stack.Protected guard={signedIn}>
             <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
           </Stack.Protected>
           <Stack.Protected guard={adult}>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="(tabs)" options={{ title: 'CodeDrop', headerShown: false }} />
             <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
             <Stack.Screen name="post" options={{ title: 'Post a pick' }} />
             <Stack.Screen name="pick/[id]" options={{ title: 'Slip' }} />
