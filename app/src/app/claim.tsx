@@ -49,7 +49,7 @@ export default function Claim() {
       </View>
       {line ? (
         <Card style={{ marginTop: 16 }}>
-          <Body>Post this exact line in the channel:</Body>
+          <Body>Post this exact line in the channel within 24 hours. It works once.</Body>
           <Mono style={{ marginTop: 8 }}>{line}</Mono>
         </Card>
       ) : null}

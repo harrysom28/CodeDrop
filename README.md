@@ -36,7 +36,7 @@ npm run dev                   # API on :4000
 
 Saved codes are retried for 24 hours if a bookie or Manage Bet Codes is down. After downtime the listener reads back up to 24 hours of missed posts. To see where codes end up: `select bookie, status, count(*) from found_codes group by 1, 2;`
 
-Only public channels are read. Owners can be removed with `POST /channels/:username/opt-out`.
+Only public channels are read. A channel's proven owner (or an admin) can remove it with `POST /channels/:username/opt-out`, which erases what we hold and refuses anything new.
 
 ## API
 

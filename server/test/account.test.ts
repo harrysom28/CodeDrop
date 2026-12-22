@@ -57,7 +57,8 @@ test('deleting an account erases personal data and the login, but keeps locked p
   await sql(`insert into copies (user_id, pick_id) values ($1, $2)`, [id, pick!.id]);
   await sql(`insert into notifications (user_id, type, title, body) values ($1, 'mention', 't', 'b')`, [id]);
   await sql(`insert into spend_limits (user_id) values ($1)`, [id]);
-  await sql(`insert into channels (username, claimed_by, claim_requested_by, claim_token) values ('adas', $1, $1, 'T'), ('others', $2, $2, 'O')`, [id, other]);
+  await sql(`insert into channels (username, claimed_by) values ('adas', $1), ('others', $2)`, [id, other]);
+  await sql(`insert into channel_claims (channel_id, user_id, token_hash, expires_at) select c.id, u.id, 'h', now() from channels c, users u`);
   await sql(`with r as (insert into rooms (kind, key, title) values ('club', 'x', 'X') returning id)
     insert into room_messages (room_id, user_id, author_label, text) select r.id, u.id, '@' || u.handle, 'hi' from r, users u`);
 
@@ -84,8 +85,9 @@ test('deleting an account erases personal data and the login, but keeps locked p
   assert.equal((await sql('select 1 from room_message_removals')).length, 1);
 
   const channels = Object.fromEntries((await sql('select * from channels')).map((c) => [c.username, c]));
-  assert.deepEqual([channels.adas!.claimed_by, channels.adas!.claim_token], [null, null]);
-  assert.deepEqual([channels.others!.claimed_by, channels.others!.claim_token], [other, 'O']);
+  assert.equal(channels.adas!.claimed_by, null);
+  assert.equal(channels.others!.claimed_by, other);
+  assert.deepEqual([...new Set((await sql('select user_id from channel_claims')).map((c) => c.user_id))], [other]);
 
   assert.equal((await call('GET', `/tipsters/${id}`)).status, 401); // the old token is dead
   setTokenVerifier(undefined);

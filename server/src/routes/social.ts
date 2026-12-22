@@ -8,7 +8,7 @@ import { channelRecordFor, startChannelClaim } from '../services/claim.js';
 import { annotate, consistentFeed, rankFeed } from '../core/quality.js';
 import { pickCandidates, recentWinners, spottedCandidates } from '../services/feed.js';
 import { presentPublicProfile, type DbUserRow } from '../services/users.js';
-import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
+import { getSupabase, isUuid, unwrap } from '../supabase.js';
 
 function uuidParam(v: unknown, what: string): string {
   if (!isUuid(v)) throw new HttpError(404, `${what} not found`);
@@ -194,38 +194,21 @@ export function socialRouter() {
     const username = usernameParam(req.params.username);
     const sb = getSupabase();
     const channel = unwrap(
-      await sb.from('channels').select('*').eq('source', 'telegram').eq('username', username).maybeSingle(),
+      await sb.from('channels').select('claimed_by').eq('source', 'telegram').eq('username', username).maybeSingle(),
       'opt-out lookup',
     );
+    // Merely starting a claim proves nothing, so only a completed one counts.
     const isAdmin = config.ADMIN_USER_IDS.includes(req.userId!);
-    const isOwner = channel?.claimed_by === req.userId || channel?.claim_requested_by === req.userId;
-    if (!isAdmin && !isOwner) throw new HttpError(403, 'Only the claimant or an admin can opt out');
-
+    if (!isAdmin && channel?.claimed_by !== req.userId) {
+      throw new HttpError(403, 'Claim this channel first, then you can opt it out');
+    }
+    // A database trigger erases what we hold from the channel and refuses anything new.
     unwrap(
       await sb
         .from('channels')
         .upsert({ source: 'telegram', username, opted_out: true, enabled: false }, { onConflict: 'source,username' }),
       'opt-out channel',
     );
-    const handle = `@${username}`;
-    unwrap(await sb.from('found_codes').delete().eq('source', 'telegram').eq('channel', handle), 'opt-out waiting codes');
-    const affected = await fetchAll(
-      (from, to) =>
-        sb.from('spotted_sightings').select('spotted_slip_id').eq('channel', handle).order('id').range(from, to),
-      'opt-out sightings',
-    );
-    unwrap(await sb.from('spotted_sightings').delete().eq('channel', handle), 'opt-out sightings delete');
-    const slipIds = [...new Set(affected.map((a) => String(a.spotted_slip_id)))];
-    for (const sid of slipIds) {
-      const { count, error } = await sb
-        .from('spotted_sightings')
-        .select('id', { count: 'exact', head: true })
-        .eq('spotted_slip_id', sid);
-      if (error) throw new Error(`opt-out sightings count: ${error.message}`);
-      if (count === 0) {
-        unwrap(await sb.from('spotted_slips').delete().eq('id', sid), 'opt-out slip delete');
-      }
-    }
     res.status(204).end();
   });
 

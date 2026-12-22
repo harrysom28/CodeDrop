@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ResolverUnavailableError, SlipUnreadableError } from '../src/core/bookies/types.js';
 import type { Bookie, Slip } from '../src/core/types.js';
 import { supabaseSpottedStore } from '../src/db.js';
-import { claimVerifyLine } from '../src/services/claim.js';
+import { startChannelClaim } from '../src/services/claim.js';
 import { createDecoder, purgeFoundCodes, QUEUE, saveFoundCodes, type DecoderResolver } from '../src/services/codeQueue.js';
 import type { FoundCode } from '../src/services/ingest.js';
 import { sweepChannel, type ChannelMessage, type MessageReader } from '../src/telegram/sweep.js';
@@ -188,9 +188,8 @@ test('an edited post counts from the edit, but a reaction is not an edit', async
 test('a claim posted while the listener was offline still completes', async () => {
   const user = await createUser();
   const ch = await addChannel();
-  const token = 'A1B2C3D4';
-  await sql('update channels set claim_requested_by = $1, claim_token = $2', [user.id, token]);
-  await sweepChannel(channelOf([{ id: 1, date: ago(HOUR), message: claimVerifyLine(token) }]), ch);
+  const { verifyLine } = await startChannelClaim('tips', user.id, new Date(Date.now() - 2 * HOUR));
+  await sweepChannel(channelOf([{ id: 1, date: ago(HOUR), message: verifyLine }]), ch);
   assert.equal((await sql('select claimed_by from channels'))[0]!.claimed_by, user.id);
   assert.equal((await sql('select 1 from notifications')).length, 1);
 });

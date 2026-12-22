@@ -36,7 +36,7 @@ export async function handlePost(username: string, msg: ChannelMessage): Promise
   const text = msg.message ?? '';
   if (!text) return 0;
 
-  const claim = await completeClaim(username, text);
+  const claim = await completeClaim(username, text, publishedAt(msg));
   if (claim.claimed && claim.userId) {
     await enqueueNotification({
       userId: claim.userId,
