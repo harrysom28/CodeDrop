@@ -1,37 +1,86 @@
-import { Types } from 'mongoose';
 import { HttpError } from '../errors.js';
-import { User } from '../models/index.js';
+import { getSupabase, unwrap } from '../supabase.js';
 
 export interface AuthIdentity {
-  firebaseUid: string;
-  phone?: string;
+  authUid: string;
+  /** Only set when Supabase has confirmed the address. */
+  email?: string;
 }
 
-/** Find or create the Mongo user for a verified Firebase identity. */
-export async function upsertFirebaseUser(identity: AuthIdentity): Promise<Types.ObjectId> {
-  const existing = await User.findOne({ firebaseUid: identity.firebaseUid });
-  if (existing) {
-    if (identity.phone && existing.phone !== identity.phone) {
-      existing.phone = identity.phone;
-      await existing.save();
+export interface DbUserRow {
+  id: string;
+  auth_uid: string | null;
+  email: string | null;
+  phone: string | null;
+  handle: string | null;
+  display_name: string | null;
+  role: string;
+  id_verified: boolean;
+  id_provider: string | null;
+  id_provider_ref: string | null;
+  over18_confirmed: boolean;
+  main_bookie: string | null;
+  favourite_bookies: string[] | null;
+  favourite_clubs: string[] | null;
+  unit_naira: number;
+  onboarded_at: string | null;
+  expo_push_tokens: string[] | null;
+  push_prefs: Record<string, boolean | number> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+async function findByAuthUid(authUid: string) {
+  return unwrap(
+    await getSupabase().from('users').select('id, email').eq('auth_uid', authUid).maybeSingle(),
+    'users lookup by auth_uid',
+  );
+}
+
+/** Find or create the public.users row for a verified Supabase Auth identity. */
+export async function upsertSupabaseUser(identity: AuthIdentity): Promise<string> {
+  const sb = getSupabase();
+  const email = identity.email ? normalizeEmail(identity.email) : undefined;
+
+  const byAuth = await findByAuthUid(identity.authUid);
+  if (byAuth) {
+    if (email && byAuth.email !== email) {
+      unwrap(await sb.from('users').update({ email }).eq('id', byAuth.id), 'users email sync');
     }
-    return existing._id;
+    return byAuth.id as string;
   }
 
-  if (identity.phone) {
-    const byPhone = await User.findOne({ phone: identity.phone });
-    if (byPhone) {
-      byPhone.firebaseUid = identity.firebaseUid;
-      await byPhone.save();
-      return byPhone._id;
-    }
+  if (email) {
+    // Only adopt a profile no other sign-in owns.
+    const linked = unwrap(
+      await sb
+        .from('users')
+        .update({ auth_uid: identity.authUid })
+        .eq('email', email)
+        .is('auth_uid', null)
+        .select('id')
+        .maybeSingle(),
+      'users link by email',
+    );
+    if (linked) return linked.id as string;
   }
 
-  const created = await User.create({
-    firebaseUid: identity.firebaseUid,
-    phone: identity.phone,
-  });
-  return created._id;
+  const { data, error } = await sb
+    .from('users')
+    .insert({ auth_uid: identity.authUid, email: email ?? null })
+    .select('id')
+    .single();
+  if (error) {
+    // Two first requests can race; the loser uses the row the winner created.
+    const winner = error.code === '23505' ? await findByAuthUid(identity.authUid) : null;
+    if (winner) return winner.id as string;
+    throw new Error(`users create: ${error.message}`);
+  }
+  return data.id as string;
 }
 
 const HANDLE_RE = /^[a-z0-9_]{3,20}$/;
@@ -46,42 +95,27 @@ export function assertValidHandle(handle: string) {
   }
 }
 
-export function presentUser(user: {
-  _id: Types.ObjectId;
-  firebaseUid?: string | null;
-  phone?: string | null;
-  handle?: string | null;
-  displayName?: string | null;
-  role: string;
-  idVerified: boolean;
-  over18Confirmed: boolean;
-  mainBookie?: string | null;
-  favouriteBookies?: string[] | null;
-  favouriteClubs?: string[] | null;
-  unitNaira?: number | null;
-  onboardedAt?: Date | null;
-  createdAt?: Date;
-  updatedAt?: Date;
-}) {
+export function presentUser(user: DbUserRow) {
+  const fav = user.favourite_bookies && user.favourite_bookies.length
+    ? user.favourite_bookies
+    : user.main_bookie
+      ? [user.main_bookie]
+      : [];
   return {
-    id: user._id.toString(),
+    id: user.id,
+    email: user.email ?? null,
     phone: user.phone ?? null,
     handle: user.handle ?? null,
-    displayName: user.displayName ?? null,
+    displayName: user.display_name ?? null,
     role: user.role,
-    idVerified: user.idVerified,
-    over18Confirmed: user.over18Confirmed,
-    mainBookie: user.mainBookie ?? null,
-    favouriteBookies:
-      user.favouriteBookies && user.favouriteBookies.length
-        ? user.favouriteBookies
-        : user.mainBookie
-          ? [user.mainBookie]
-          : [],
-    favouriteClubs: user.favouriteClubs ?? [],
-    unitNaira: user.unitNaira ?? 1000,
-    onboardedAt: user.onboardedAt ?? null,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
+    idVerified: user.id_verified,
+    over18Confirmed: user.over18_confirmed,
+    mainBookie: user.main_bookie ?? null,
+    favouriteBookies: fav,
+    favouriteClubs: user.favourite_clubs ?? [],
+    unitNaira: user.unit_naira ?? 1000,
+    onboardedAt: user.onboarded_at ?? null,
+    createdAt: user.created_at,
+    updatedAt: user.updated_at,
   };
 }

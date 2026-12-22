@@ -4,23 +4,21 @@ import type { AddressInfo } from 'node:net';
 import { setAuthModeForTests } from '../src/config.js';
 import { createApp } from '../src/app.js';
 import { memoryCache, ResolverRegistry } from '../src/core/bookies/registry.js';
-import { User } from '../src/models/index.js';
-import { setTokenVerifier } from '../src/services/firebaseAuth.js';
-import { upsertFirebaseUser, presentUser } from '../src/services/users.js';
-import { clearCollections, startTestMongo, stopTestMongo } from './helpers/mongo.js';
+import { HttpError } from '../src/errors.js';
+import { setTokenVerifier } from '../src/middleware/auth.js';
+import { upsertSupabaseUser } from '../src/services/users.js';
+import { clearDb, createAuthUser, createUser, sql, startTestDb, stopTestDb } from './helpers/db.js';
 
-before(async () => {
-  await startTestMongo('me');
-});
+before(startTestDb);
 
 after(async () => {
   setTokenVerifier(undefined);
   setAuthModeForTests(undefined);
-  await stopTestMongo();
+  await stopTestDb();
 });
 
 beforeEach(async () => {
-  await clearCollections();
+  await clearDb();
   setTokenVerifier(undefined);
   setAuthModeForTests(undefined);
 });
@@ -46,7 +44,7 @@ test('GET /me requires auth', () =>
 
 test('dev auth: onboarding, get me, patch handle', () =>
   withServer(async (base) => {
-    const user = await User.create({ phone: '+2348011111111' });
+    const user = await createUser({ email: 'one@example.com' });
     const headers = { 'content-type': 'application/json', 'x-user-id': user.id };
 
     const badAge = await fetch(`${base}/me/onboarding`, {
@@ -109,7 +107,7 @@ test('dev auth: onboarding, get me, patch handle', () =>
     assert.equal(patched.handle, 'tip_king');
     assert.equal(patched.displayName, 'Tip King');
 
-    const other = await User.create({ phone: '+2348022222222' });
+    const other = await createUser({ email: 'two@example.com' });
     const clash = await fetch(`${base}/me`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json', 'x-user-id': other.id },
@@ -118,34 +116,67 @@ test('dev auth: onboarding, get me, patch handle', () =>
     assert.equal(clash.status, 409);
   }));
 
-test('upsertFirebaseUser is idempotent and links by phone', async () => {
-  const id = await upsertFirebaseUser({ firebaseUid: 'fb_abc', phone: '+2348033333333' });
-  const again = await upsertFirebaseUser({ firebaseUid: 'fb_abc', phone: '+2348033333333' });
-  assert.equal(id.toString(), again.toString());
-  const user = await User.findById(id).lean();
-  assert.ok(user);
-  assert.equal(presentUser(user!).phone, '+2348033333333');
+test('dev login finds or creates a user by email', () =>
+  withServer(async (base) => {
+    const login = async (email: string) =>
+      fetch(`${base}/dev/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+    assert.equal((await login('not-an-email')).status, 400);
+    const first = (await (await login(' Dev@Example.com ')).json()) as { id: string; email: string };
+    const again = (await (await login('dev@example.com')).json()) as { id: string };
+    assert.equal(first.email, 'dev@example.com');
+    assert.equal(again.id, first.id);
+  }));
 
-  await User.deleteMany({});
-  const prior = await User.create({ phone: '+2348044444444' });
-  const linked = await upsertFirebaseUser({ firebaseUid: 'fb_link', phone: '+2348044444444' });
-  assert.equal(linked.toString(), prior.id);
-  assert.equal((await User.findById(prior.id))?.firebaseUid, 'fb_link');
+test('Supabase sign-in: same profile every time, even when first requests race', async () => {
+  const identity = { authUid: await createAuthUser(), email: 'Ada@Example.com' };
+  const ids = await Promise.all([1, 2, 3, 4].map(() => upsertSupabaseUser(identity)));
+  assert.equal(new Set(ids).size, 1);
+  assert.equal(await upsertSupabaseUser(identity), ids[0]);
+  assert.equal((await sql('select email from users'))[0]!.email, 'ada@example.com');
+
+  await upsertSupabaseUser({ ...identity, email: 'new@example.com' });
+  assert.equal((await sql('select email from users'))[0]!.email, 'new@example.com');
 });
 
-test('firebase auth: Bearer token upserts user and serves /me', () =>
+test('Supabase sign-in adopts an unowned profile by email but never one that has an owner', async () => {
+  const prior = await createUser({ email: 'prior@example.com' });
+  const authUid = await createAuthUser();
+  assert.equal(await upsertSupabaseUser({ authUid, email: 'prior@example.com' }), prior.id);
+
+  await assert.rejects(upsertSupabaseUser({ authUid: await createAuthUser(), email: 'prior@example.com' }));
+  assert.equal((await sql('select auth_uid from users where id = $1', [prior.id]))[0]!.auth_uid, authUid);
+});
+
+test('supabase mode: Bearer token serves /me, dev header is ignored, outages are not 401s', () =>
   withServer(async (base) => {
-    setAuthModeForTests('firebase');
+    const authUid = await createAuthUser();
+    setAuthModeForTests('supabase');
     setTokenVerifier(async (token) => {
+      if (token === 'outage') throw new HttpError(503, 'Sign-in is temporarily unavailable');
       if (token !== 'good-token') throw new Error('bad');
-      return { firebaseUid: 'fb_http', phone: '+2348055555555' };
+      return { authUid, email: 'http@example.com' };
     });
+    const me = (headers: Record<string, string>) => fetch(`${base}/me`, { headers });
 
-    assert.equal((await fetch(`${base}/me`, { headers: { authorization: 'Bearer bad' } })).status, 401);
+    assert.equal((await me({ authorization: 'Bearer bad' })).status, 401);
+    assert.equal((await me({ authorization: 'Bearer outage' })).status, 503);
+    const ok = await me({ authorization: 'Bearer good-token' });
+    assert.equal(ok.status, 200);
+    const body = (await ok.json()) as { id: string; email: string };
+    assert.equal(body.email, 'http@example.com');
+    assert.equal((await me({ 'x-user-id': body.id })).status, 401);
+  }));
 
-    const me = await fetch(`${base}/me`, { headers: { authorization: 'Bearer good-token' } });
-    assert.equal(me.status, 200);
-    const body = (await me.json()) as { phone: string; id: string };
-    assert.equal(body.phone, '+2348055555555');
-    assert.equal(await User.countDocuments({ firebaseUid: 'fb_http' }), 1);
+test('public tipster profile never exposes email or phone', () =>
+  withServer(async (base) => {
+    const { id } = await createUser({ email: 'private@example.com', phone: '+2348011111111', handle: 'tipster1' });
+    const res = await fetch(`${base}/tipsters/${id}`);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.match(text, /tipster1/);
+    assert.doesNotMatch(text, /private@example\.com|2348011111111/);
   }));

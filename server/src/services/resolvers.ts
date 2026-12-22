@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { mongoSlipCache } from '../db.js';
+import { supabaseSlipCache } from '../db.js';
 import { ResolverRegistry, type SlipCache } from '../core/bookies/registry.js';
 import { sportyBetResolver, DEFAULT_SPORTYBET_SHARE_URL } from '../core/bookies/sportybet.js';
 import { stubBookieResolver } from '../core/bookies/stub.js';
@@ -17,7 +17,7 @@ const fetchFn: FetchLike = (url, init) => fetch(url, init);
  * - Unverified direct lookups for other bookies only when ENABLED_BOOKIES lists them AND a URL is set.
  * - Manage Bet Codes for every bookie in BOOKIES when MBC_API_KEY is set (paid, ≈₦1 per new code).
  */
-export function buildRegistry(cache: SlipCache = mongoSlipCache()) {
+export function buildRegistry(cache: SlipCache = supabaseSlipCache()) {
   const enabled = new Set(config.ENABLED_BOOKIES);
   const resolvers: CodeResolver[] = [];
 

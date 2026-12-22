@@ -21,6 +21,9 @@ export function settleMarket(market: string, selection: string, score: Scoreline
   const total = home + away;
   const diff = home - away;
 
+  // Never settle sub-markets (half-time, team totals, corners, cards, handicaps) against full-time match goals.
+  if (UNSUPPORTED_SCOPE.test(m)) return 'pending';
+
   // 1X2 / match result
   if (is1x2(m)) {
     if (isHome(s)) return diff > 0 ? 'won' : 'lost';
@@ -72,6 +75,9 @@ export function isAutoSettleableMarket(market: string, selection: string): boole
     || settleMarket(market, selection, { home: 2, away: 1, finished: true }) !== 'pending'
     || settleMarket(market, selection, { home: 1, away: 1, finished: true }) !== 'pending';
 }
+
+const UNSUPPORTED_SCOPE =
+  /\b(1st\s*half|2nd\s*half|first\s*half|second\s*half|half\s*time|ht\/ft|ht|corners?|cards?|bookings?|yellows?|reds?|handicaps?|asian|home\s*team|away\s*team|home\s*total|away\s*total|team\s*totals?|exact|correct\s*score|penalt(?:y|ies)|offsides?|fouls?|throws?|shots?|minutes?|players?|scorers?|clean\s*sheets?)\b/i;
 
 function is1x2(m: string) {
   return /^(1x2|match\s*result|full\s*time\s*result|ft\s*result|result)$/.test(m) || m === '1x2';

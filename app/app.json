@@ -22,7 +22,8 @@
       [
         "expo-splash-screen",
         { "backgroundColor": "#0C0F0E" }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

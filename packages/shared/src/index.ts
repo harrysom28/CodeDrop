@@ -42,6 +42,7 @@ export const PatchMeBody = z.object({
 
 export const UserSchema = z.object({
   id: z.string(),
+  email: z.string().nullable(),
   phone: z.string().nullable(),
   handle: z.string().nullable(),
   displayName: z.string().nullable(),

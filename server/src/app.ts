@@ -18,8 +18,13 @@ import { socialRouter } from './routes/social.js';
 import { walletRouter } from './routes/wallet.js';
 import type { ResolverRegistry } from './core/bookies/registry.js';
 import { ResolverUnavailableError } from './core/bookies/types.js';
-import { JobRun } from './models/index.js';
-import mongoose from 'mongoose';
+import { checkDbHealth, getSupabase, hasSupabaseConfig } from './supabase.js';
+
+declare module 'express-serve-static-core' {
+  interface Request {
+    rawBody?: Buffer;
+  }
+}
 
 export function createApp(deps: { registry: ResolverRegistry }) {
   const app = express();
@@ -31,7 +36,14 @@ export function createApp(deps: { registry: ResolverRegistry }) {
       credentials: true,
     }),
   );
-  app.use(express.json({ limit: '100kb' }));
+  app.use(
+    express.json({
+      limit: '100kb',
+      verify: (req, _res, buf) => {
+        (req as Request).rawBody = buf;
+      },
+    }),
+  );
   app.use((req, res, next) => {
     const id = (req.headers['x-request-id'] as string) || randomUUID();
     req.headers['x-request-id'] = id;
@@ -41,22 +53,28 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use(authenticate);
 
   const strict = rateLimit({ windowMs: 60_000, max: 30, standardHeaders: true, legacyHeaders: false });
+  const authLimit = rateLimit({ windowMs: 60_000, max: 15, standardHeaders: true, legacyHeaders: false });
   app.use('/convert', strict);
   app.use('/picks/preview', strict);
+  app.use('/picks', strict);
   app.use('/me/onboarding', strict);
+  app.use('/me/wallet', strict);
+  app.use('/dev/login', authLimit);
+  app.use('/rooms', strict);
 
   app.get('/health', async (_req, res) => {
-    const dbOk = mongoose.connection.readyState === 1;
-    let lastSettlement: Date | null = null;
-    let telegramHeartbeat: Date | null = null;
-    if (dbOk) {
+    const dbOk = await checkDbHealth();
+    let lastSettlement: string | null = null;
+    let telegramHeartbeat: string | null = null;
+    if (dbOk && hasSupabaseConfig()) {
       try {
+        const sb = getSupabase();
         const [lastSettle, heartbeat] = await Promise.all([
-          JobRun.findOne({ job: 'settle' }).sort({ finishedAt: -1 }).lean(),
-          JobRun.findOne({ job: 'telegram_heartbeat' }).sort({ finishedAt: -1 }).lean(),
+          sb.from('job_runs').select('finished_at').eq('job', 'settle').eq('ok', true).order('finished_at', { ascending: false }).limit(1).maybeSingle(),
+          sb.from('job_runs').select('finished_at').eq('job', 'telegram_heartbeat').order('finished_at', { ascending: false }).limit(1).maybeSingle(),
         ]);
-        lastSettlement = lastSettle?.finishedAt ?? null;
-        telegramHeartbeat = heartbeat?.finishedAt ?? null;
+        lastSettlement = (lastSettle.data?.finished_at as string | undefined) ?? null;
+        telegramHeartbeat = (heartbeat.data?.finished_at as string | undefined) ?? null;
       } catch {
         /* health still answers */
       }
@@ -65,10 +83,12 @@ export function createApp(deps: { registry: ResolverRegistry }) {
       ok: true,
       bookies: deps.registry.supported(),
       db: dbOk ? 'up' : 'down',
+      backend: 'supabase',
       lastSettlement,
       telegramHeartbeat,
     });
   });
+
   app.use(meRouter());
   app.use(notificationsRouter());
   app.use(betsRouter(deps.registry));

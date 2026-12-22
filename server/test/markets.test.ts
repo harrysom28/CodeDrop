@@ -27,5 +27,9 @@ test('1X2, double chance, DNB, BTTS, over/under', () => {
 
 test('unknown markets stay pending for manual settlement', () => {
   assert.equal(settleMarket('Correct Score', '2-1', ft(2, 1)), 'pending');
+  assert.equal(settleMarket('1st Half Over/Under 0.5', 'Over 0.5', ft(2, 1)), 'pending');
+  assert.equal(settleMarket('Home Team Total', 'Over 1.5', ft(2, 1)), 'pending');
+  assert.equal(settleMarket('Corners Over/Under 9.5', 'Over 9.5', ft(6, 5)), 'pending');
+  assert.equal(settleMarket('Asian Handicap -0.5', 'Home', ft(2, 1)), 'pending');
   assert.equal(settleMarket('1X2', 'Home', { home: 0, away: 0, finished: false }), 'pending');
 });

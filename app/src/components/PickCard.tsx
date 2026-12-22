@@ -3,7 +3,7 @@ import { QualityLine, type Quality } from '@/components/Quality';
 import { Body, Button, Card, Mono } from '@/components/ui';
 import { theme } from '@/theme';
 import { router } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Share, Text, View } from 'react-native';
 
 export function PickCard({
   pick,
@@ -127,7 +127,22 @@ export function SpottedCard({ item, lowData }: { item: Record<string, unknown>; 
         : null}
       {!lowData && legs.length > 3 ? <Body muted style={{ marginTop: 4 }}>+{legs.length - 3} more legs</Body> : null}
       <QualityLine quality={item.quality as Quality | undefined} />
-      {kickoff ? <Body muted style={{ marginTop: 6 }}>{countdown(kickoff)}</Body> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          {kickoff ? <Body muted>{countdown(kickoff)}</Body> : null}
+        </View>
+        {String(slip.code ?? sighting.code ?? '') ? (
+          <Button
+            label="Share code"
+            variant="outline"
+            onPress={() => {
+              const code = String(slip.code ?? sighting.code ?? '');
+              const bookie = String(sighting.bookie ?? '');
+              void Share.share({ message: bookie ? `${bookie.toUpperCase()} code: ${code}` : code });
+            }}
+          />
+        ) : null}
+      </View>
     </Card>
   );
 }

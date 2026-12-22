@@ -14,7 +14,7 @@ export class ApiError extends Error {
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     accept: 'application/json',
-    ...authHeaders(),
+    ...(await authHeaders()),
     ...(init.body ? { 'content-type': 'application/json' } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };

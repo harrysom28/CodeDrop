@@ -1,15 +1,16 @@
 import { Body, Button, Card, Mono, Screen, Title } from '@/components/ui';
 import { apiGet } from '@/lib/api';
+import { signOut } from '@/lib/auth';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import type { ApiUser } from '@codedrop/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 
 export default function Me() {
   const sessionUser = useSession((s) => s.user);
-  const signOut = useSession((s) => s.signOut);
+  const qc = useQueryClient();
   const me = useQuery({ queryKey: ['me'], queryFn: () => apiGet<ApiUser>('/me'), initialData: sessionUser ?? undefined });
   const wallet = useQuery({
     queryKey: ['wallet'],
@@ -27,6 +28,7 @@ export default function Me() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <Title>{u?.displayName ?? u?.handle ?? 'You'}</Title>
         <Body muted>@{u?.handle ?? 'set-a-handle'}</Body>
+        {u?.email ? <Body muted>{u.email}</Body> : null}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
           <Card style={{ flex: 1 }}>
             <Body muted>My ROI</Body>
@@ -53,8 +55,10 @@ export default function Me() {
             label="Sign out"
             variant="ghost"
             onPress={() => {
-              signOut();
-              router.replace('/(onboarding)/phone');
+              void signOut().then(() => {
+                qc.clear();
+                router.replace('/(onboarding)/email');
+              });
             }}
           />
         </View>

@@ -7,11 +7,17 @@
  */
 
 const ALIASES: Record<string, string> = {
+  // English / European clubs
   'man utd': 'manchester united',
   'man united': 'manchester united',
+  'man u': 'manchester united',
   'man city': 'manchester city',
+  'man c': 'manchester city',
   spurs: 'tottenham hotspur',
   tottenham: 'tottenham hotspur',
+  gunners: 'arsenal',
+  blues: 'chelsea',
+  reds: 'liverpool',
   wolves: 'wolverhampton wanderers',
   wolverhampton: 'wolverhampton wanderers',
   'nottm forest': 'nottingham forest',
@@ -28,7 +34,7 @@ const ALIASES: Record<string, string> = {
   'paris sg': 'paris saint germain',
   'paris saint-germain': 'paris saint germain',
   inter: 'inter milan',
-  'internazionale': 'inter milan',
+  internazionale: 'inter milan',
   'fc internazionale milano': 'inter milan',
   'ac milan': 'milan',
   'atletico madrid': 'atletico de madrid',
@@ -38,6 +44,17 @@ const ALIASES: Record<string, string> = {
   'bayern münchen': 'bayern munchen',
   'borussia dortmund': 'dortmund',
   bvb: 'dortmund',
+  // Nigerian NPFL clubs
+  'enyimba of aba': 'enyimba',
+  'enyimba international': 'enyimba',
+  'rivers utd': 'rivers united',
+  'plateau utd': 'plateau united',
+  'kano pillars': 'kano pillars',
+  'remo stars': 'remo stars',
+  'sunshine stars': 'sunshine stars',
+  'heartland owerri': 'heartland',
+  'rangers int': 'enugu rangers',
+  'rangers international': 'enugu rangers',
 };
 
 const NOISE = /\b(fc|cf|afc|sc|ac|cd|ud|sd|sk|fk|bk|if|club|calcio|de futbol)\b/g;

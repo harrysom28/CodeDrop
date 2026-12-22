@@ -1,4 +1,5 @@
 import { theme } from '@/theme';
+import { startAuthSync } from '@/lib/auth';
 import { useSession } from '@/lib/session';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -37,6 +38,10 @@ export default function RootLayout() {
     if (ready) void SplashScreen.hideAsync();
   }, [ready]);
 
+  useEffect(() => {
+    if (hydrated) return startAuthSync();
+  }, [hydrated]);
+
   if (!ready) return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
 
   return (
@@ -53,6 +58,7 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
           <Stack.Screen name="(onboarding)" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />

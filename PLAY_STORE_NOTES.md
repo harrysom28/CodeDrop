@@ -13,5 +13,6 @@ CodeDrop is **not a bookmaker**. Users copy booking codes into SportyBet / Bet9j
 
 - [ ] Final package name (placeholder `com.codedrop.app`).
 - [ ] Privacy policy URL.
-- [ ] Data safety form: phone number, push tokens, wallet KYC references (no raw BVN/NIN).
+- [ ] Data safety form: email address, push tokens, wallet KYC references (no raw BVN/NIN).
+- [ ] Account deletion: Play requires an in-app way to delete an account, plus a web link. Not built yet.
 - [ ] Whether Play treats copy-betting + subscription wallet as “gambling” for the target country.

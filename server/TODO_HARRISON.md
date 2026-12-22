@@ -2,26 +2,30 @@
 
 Items that need a credential, a human decision, or a captured response before they can go live. Do not invent endpoints or keys to unblock these.
 
-## Auth / Firebase
-- [ ] Firebase project for CodeDrop (phone auth enabled for NG).
-- [ ] Service-account JSON (or ADC) on the API host. Set `AUTH_MODE=firebase`, `FIREBASE_PROJECT_ID`, and `GOOGLE_APPLICATION_CREDENTIALS` (or `FIREBASE_SERVICE_ACCOUNT_JSON`).
-- [ ] Confirm the same Firebase project will be used by the Expo app (`@react-native-firebase/auth`). Needs `google-services.json` / `GoogleService-Info.plist` on EAS (not in git). Dev app uses `POST /dev/login` until that build exists.
+## Supabase (DB + Auth + Realtime)
+- [x] Project created: `codedrop` (`dlorvogeabmpqaevcngp`, `eu-west-2`, `https://dlorvogeabmpqaevcngp.supabase.co`).
+- [x] Initial schema, RLS, atomic RPCs, and Realtime publication applied (the two 20261221 migrations).
+- [ ] Copy the **Secret key** (`sb_secret_...`) from Supabase Dashboard → Settings → API Keys into `server/.env` as `SUPABASE_SECRET_KEY` (never commit it).
+- [ ] Apply `supabase/migrations/20261222120000_email_auth_and_atomic_ops.sql` (SQL Editor or `supabase db push`). The server needs it.
+- [ ] Email sign-in: set the two email templates and custom SMTP, as described in `supabase/README.md`, then flip `AUTH_MODE=supabase` and `EXPO_PUBLIC_AUTH_MODE=supabase`.
+- [ ] Optional: enable Google (and Apple, for iOS) in Supabase Auth, then set `EXPO_PUBLIC_AUTH_PROVIDERS`.
+- [ ] Decide whether anything in the old Mongo database (channels, users) needs copying over. There is no import script.
 
 ## Bookie resolvers
-- [ ] **SportyBet:** probe from this host got **HTTP 403 CloudFront**. Need a browser Network capture into `server/fixtures/sportybet-<CODE>.json`.
-- [ ] **Bet9ja, BetKing, MSport:** same capture + share URLs. Stubs stay behind `ENABLED_BOOKIES`.
+- [ ] **Manage Bet Codes (`MBC_API_KEY`):** set key and run `npm run bookie:probe -- <bookie> <CODE>` once per bookie to verify live kickoff times & market wording.
+- [ ] **SportyBet direct:** probe got HTTP 403 CloudFront — keep MBC as fallback or capture a browser response into `server/fixtures/sportybet-<CODE>.json`.
 - [ ] Convert: no bookie can mint a target booking code yet — need partner create-code APIs.
 
 ## Results
 - [ ] API-Football / api-sports.io key (`API_FOOTBALL_KEY`).
 
 ## Payments / subscriptions
-- [ ] Paystack secret + webhook secret. Prefer verifying webhooks against the **raw** request body (may need `express.json` verify callback).
+- [ ] Paystack secret + webhook secret (`rawBody` HMAC verification is now wired).
 - [ ] Paystack transfer recipient + account-name resolution for withdrawals.
 - [ ] **Legal review of tipster subscriptions** before `SUBSCRIPTIONS_ENABLED=true`.
 
 ## ID verification
-- [ ] Choose Dojah vs Smile ID; set `ID_VERIFIER` + keys. Current adapters are stubs that refuse without credentials and never store raw BVN/NIN.
+- [ ] Choose Dojah vs Smile ID and implement the real HTTP call. Adapter now fails closed (`501`) unless `ID_VERIFIER_ALLOW_STUB=true` in non-production.
 
 ## Anchoring
 - [ ] Base L2 RPC (`ANCHOR_RPC_URL`) + hot-wallet key (`ANCHOR_PRIVATE_KEY`). Merkle roots/proofs work offline; on-chain write is behind `ANCHORING_ENABLED`.

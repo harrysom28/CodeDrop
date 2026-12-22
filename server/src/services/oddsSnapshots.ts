@@ -1,6 +1,6 @@
-import { OddsSnapshot, PickModel } from '../models/index.js';
 import type { ResolverRegistry } from '../core/bookies/registry.js';
 import type { Bookie, Leg } from '../core/types.js';
+import { getSupabase } from '../supabase.js';
 
 /**
  * Every 15 minutes, re-resolve open picks that still have a booking code and store the
@@ -9,33 +9,37 @@ import type { Bookie, Leg } from '../core/types.js';
  */
 
 export async function snapshotOpenPickOdds(registry: ResolverRegistry, now = new Date()) {
+  const sb = getSupabase();
   let snapped = 0;
-  const open = PickModel.find({
-    result: 'pending',
-    firstKickoff: { $gt: now },
-    code: { $exists: true, $ne: null },
-    bookie: { $exists: true, $ne: null },
-  }).cursor();
+  const { data: open, error } = await sb
+    .from('picks')
+    .select('id, code, bookie')
+    .eq('result', 'pending')
+    .gt('first_kickoff', now.toISOString())
+    .not('code', 'is', null)
+    .not('bookie', 'is', null)
+    .limit(200);
+  if (error) throw new Error(`odds snapshot picks load: ${error.message}`);
 
-  for await (const pick of open) {
+  for (const pick of open) {
     if (!pick.code || !pick.bookie) continue;
     try {
-      const slip = await registry.resolve(pick.code, pick.bookie as Bookie);
+      const slip = await registry.resolve(String(pick.code), pick.bookie as Bookie);
       if (!slip) continue;
-      await OddsSnapshot.create({
-        pickId: pick._id,
+      const { error: insertErr } = await sb.from('odds_snapshots').insert({
+        pick_id: pick.id,
         bookie: pick.bookie,
         code: pick.code,
-        capturedAt: now,
+        captured_at: now.toISOString(),
         legs: slip.legs.map((l) => ({
           eventId: l.eventId,
           market: l.market,
           selection: l.selection,
           odds: l.odds,
-          kickoff: l.kickoff,
+          kickoff: l.kickoff.toISOString(),
         })),
       });
-      snapped++;
+      if (!insertErr) snapped++;
     } catch {
       // Bookie down — skip this pick this round.
     }
@@ -44,21 +48,27 @@ export async function snapshotOpenPickOdds(registry: ResolverRegistry, now = new
 }
 
 /** Attach the last pre-kickoff snapshot odds onto legs that lack closingOdds. */
-export async function applyClosingOddsFromSnapshots(pickId: unknown, legs: Leg[]): Promise<Leg[]> {
-  const snaps = await OddsSnapshot.find({ pickId }).sort({ capturedAt: -1 }).lean();
-  if (snaps.length === 0) return legs;
+export async function applyClosingOddsFromSnapshots(pickId: string, legs: Leg[]): Promise<Leg[]> {
+  const { data: snaps, error } = await getSupabase()
+    .from('odds_snapshots')
+    .select('captured_at, legs')
+    .eq('pick_id', pickId)
+    .order('captured_at', { ascending: false })
+    .limit(100);
+  if (error || !snaps?.length) return legs;
 
   return legs.map((leg) => {
     if (leg.closingOdds != null) return leg;
     for (const snap of snaps) {
-      if (snap.capturedAt.getTime() >= leg.kickoff.getTime()) continue;
-      const match = snap.legs.find(
+      if (new Date(String(snap.captured_at)).getTime() >= leg.kickoff.getTime()) continue;
+      const snapLegs = Array.isArray(snap.legs) ? (snap.legs as Array<Record<string, unknown>>) : [];
+      const match = snapLegs.find(
         (l) =>
-          l.eventId === leg.eventId &&
-          (l.market ?? '').toLowerCase() === leg.market.toLowerCase() &&
-          (l.selection ?? '').toLowerCase() === leg.selection.toLowerCase(),
+          String(l.eventId ?? '') === leg.eventId &&
+          String(l.market ?? '').toLowerCase() === leg.market.toLowerCase() &&
+          String(l.selection ?? '').toLowerCase() === leg.selection.toLowerCase(),
       );
-      if (match?.odds != null) return { ...leg, closingOdds: match.odds };
+      if (match?.odds != null) return { ...leg, closingOdds: Number(match.odds) };
     }
     return leg;
   });

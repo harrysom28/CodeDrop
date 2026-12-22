@@ -7,18 +7,19 @@ Verified tipster and copy-betting app for Nigerian bettors. Tipsters lock picks 
 ## What's here
 
 ```
-server/               Node.js + TypeScript + Express + MongoDB
+server/               Node.js + TypeScript + Express + Supabase (Postgres)
 packages/shared/      Zod contracts used by server + app
 app/                  Expo + expo-router (Android first)
+supabase/migrations/  Database schema, access rules and functions
 ```
 
 ## Run it
 
 ```bash
 cd server
-cp .env.example .env          # fill in MONGODB_URI etc.
+cp .env.example .env          # fill in SUPABASE_SECRET_KEY etc.
 npm install
-npm test                      # needs a local mongod; override with MONGODB_TEST_URI if not on :27018
+npm test                      # starts a throwaway Postgres; needs initdb/pg_ctl on PATH, or set TEST_DATABASE_URL
 npm run typecheck
 npm run dev                   # API on :4000
 ```
@@ -36,12 +37,12 @@ Only public channels are read. Owners can be removed with `POST /channels/:usern
 
 ## API
 
-Auth: `AUTH_MODE=dev` → send `x-user-id: <mongo user id>`. `AUTH_MODE=firebase` → `Authorization: Bearer <Firebase ID token>` (upserts the user on first request).
+Auth: `AUTH_MODE=dev` → send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` → `Authorization: Bearer <Supabase access token>` (creates the user on first request). Setup steps: `supabase/README.md`.
 
 | Method | Path | What |
 |---|---|---|
 | GET | `/health` | Status + bookies we can decode |
-| POST | `/dev/login` | Dev-only: `{phone}` → upsert user (not in production) |
+| POST | `/dev/login` | Dev-only: `{email}` → upsert user (not in production) |
 | GET | `/me` | Current user profile |
 | POST | `/me/onboarding` | `{over18Confirmed: true, favouriteClubs, mainBookie, unitNaira}` |
 | PATCH | `/me` | `{handle?, displayName?}` — handle is unique `[a-z0-9_]{3,20}` |
@@ -63,21 +64,21 @@ Auth: `AUTH_MODE=dev` → send `x-user-id: <mongo user id>`. `AUTH_MODE=firebase
 
 ## Must be done before real users
 
-- [x] **Auth:** Firebase phone auth wired (`AUTH_MODE=firebase`). Needs project credentials.
+- [x] **Auth:** Supabase email codes, plus optional Google/Apple (`AUTH_MODE=supabase`). Needs the dashboard setup in `supabase/README.md`.
 - [ ] **SportyBet lookup:** CloudFront 403 from this host — need a browser-captured fixture.
 - [x] **More bookies:** stubs + `ENABLED_BOOKIES` + `POST /convert` + team matching (need real fixtures).
 - [x] **Results feed:** API-Football mapper + admin settle + worker + odds snapshots (needs key).
 - [x] **On-chain anchoring:** Merkle roots/proofs offline; live Base write behind `ANCHORING_ENABLED`.
 - [x] **ID verification:** Dojah/Smile interface (stub until keys); never stores raw BVN/NIN.
 - [x] **Subscriptions + escrow + wallet:** double-entry ledger; `SUBSCRIPTIONS_ENABLED=false` by default.
-- [x] **Rooms:** Socket.IO + REST, slow mode, reports, word filter, moderation queue.
+- [x] **Rooms:** Supabase Realtime + REST, slow mode, reports, word filter, moderation queue.
 - [ ] Legal review of subscriptions before enabling in production.
-- [ ] Paystack / Firebase / API-Football / ID-provider credentials (see `server/TODO_HARRISON.md`).
+- [ ] Paystack / API-Football / ID-provider credentials (see `server/TODO_HARRISON.md`).
 
 ## Processes
 
 ```bash
-npm run dev       # API + Socket.IO
+npm run dev       # API
 npm run worker    # settlement, odds snapshots, escrow, anchoring
 npm run telegram:listen
 ```
@@ -91,7 +92,7 @@ npm install
 npx expo start
 ```
 
-Tabs: Feed · Rooms · Leaders · Convert · Me. Local phone auth uses `POST /dev/login` while `AUTH_MODE=dev`. Production Firebase phone auth needs an EAS development build (`@react-native-firebase/auth` is not in Expo Go).
+Tabs: Feed · Rooms · Leaders · Convert · Me. With `EXPO_PUBLIC_AUTH_MODE=dev` any email signs in through `POST /dev/login`; with `supabase` the app emails a one-time code. Keep it in step with the server's `AUTH_MODE`.
 
 ```bash
 cd app && eas build --profile preview
@@ -105,7 +106,7 @@ cd app && eas build --profile preview
 docker compose up --build
 ```
 
-Dokploy services: `api` (`GET /health`), `worker`, `listener`. Compose Mongo/Redis are for local/staging.
+Dokploy services: `api` (`GET /health`), `worker`, `listener`. The database is hosted by Supabase.
 
 ## Feed quality (`server/src/core/quality.ts`)
 

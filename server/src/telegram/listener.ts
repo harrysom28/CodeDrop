@@ -1,45 +1,55 @@
 import { Api } from 'telegram';
 import { NewMessage, type NewMessageEvent } from 'telegram/events/index.js';
 import pino from 'pino';
-import { connectDb, mongoSpottedStore } from '../db.js';
-import { Channel } from '../models/index.js';
+import { connectDb, supabaseSpottedStore } from '../db.js';
 import { completeClaim } from '../services/claim.js';
 import { ingestPost } from '../services/ingest.js';
 import { enqueueNotification } from '../services/notifications.js';
 import { buildRegistry } from '../services/resolvers.js';
+import { getSupabase } from '../supabase.js';
 import { telegramClient } from './client.js';
 
-/**
- * Long-running process: receives every new post from the channels the reader account has joined,
- * pulls booking codes out of it and stores them as Spotted slips. Runs on a server under a process
- * manager (pm2 / Docker restart policy), separate from the API.
- */
 const log = pino({ name: 'telegram-listener' });
 
 await connectDb();
 const resolver = buildRegistry();
-const store = mongoSpottedStore();
+const store = supabaseSpottedStore();
 
-// Only ingest channels we track and that haven't opted out. Refreshed every 5 minutes.
 let tracked = new Set<string>();
 async function refreshTracked() {
-  const rows = await Channel.find({ source: 'telegram', enabled: true, optedOut: false }, { username: 1 }).lean();
-  tracked = new Set(rows.map((r) => r.username.toLowerCase()));
+  const { data, error } = await getSupabase()
+    .from('channels')
+    .select('username')
+    .eq('source', 'telegram')
+    .eq('enabled', true)
+    .eq('opted_out', false);
+  if (error) {
+    log.error({ err: error }, 'refresh tracked channels failed');
+    return;
+  }
+  tracked = new Set((data ?? []).map((r) => String(r.username).toLowerCase()));
   log.info({ count: tracked.size }, 'tracked channels refreshed');
 }
 await refreshTracked();
-setInterval(() => void refreshTracked().catch((err) => log.error(err)), 5 * 60_000);
+setInterval(() => void refreshTracked(), 5 * 60_000);
 
-// Heartbeat for /health (Phase 1.11). Written every minute.
+// Heartbeat for /health — inserts/updates a job_runs row every minute.
 setInterval(() => {
-  void Channel.db
-    .collection('jobruns')
-    .updateOne(
-      { job: 'telegram_heartbeat' },
-      { $set: { job: 'telegram_heartbeat', finishedAt: new Date(), ok: true } },
-      { upsert: true },
-    )
-    .catch((err) => log.error({ err }, 'heartbeat failed'));
+  void (async () => {
+    const sb = getSupabase();
+    const { data: existing } = await sb
+      .from('job_runs')
+      .select('id')
+      .eq('job', 'telegram_heartbeat')
+      .order('finished_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (existing) {
+      await sb.from('job_runs').update({ finished_at: new Date().toISOString(), ok: true }).eq('id', existing.id);
+    } else {
+      await sb.from('job_runs').insert({ job: 'telegram_heartbeat', finished_at: new Date().toISOString(), ok: true });
+    }
+  })().catch((err) => log.error({ err }, 'heartbeat failed'));
 }, 60_000);
 
 const client = telegramClient();
@@ -49,7 +59,7 @@ log.info('connected to Telegram');
 async function onMessage(event: NewMessageEvent) {
   const msg = event.message;
   const text = msg.message ?? '';
-  if (!text) return; // photo-only posts: OCR is a later addition
+  if (!text) return;
   const chat = await msg.getChat();
   if (!(chat instanceof Api.Channel) || !chat.username) return;
   const username = chat.username.toLowerCase();
@@ -64,7 +74,7 @@ async function onMessage(event: NewMessageEvent) {
       body: `@${username} is now linked to your CodeDrop profile. Spotted history stays labelled and off the leaderboard.`,
       data: { username },
     });
-    log.info({ channel: username, userId: claim.userId.toString() }, 'channel claimed');
+    log.info({ channel: username, userId: claim.userId }, 'channel claimed');
   }
 
   const outcomes = await ingestPost(

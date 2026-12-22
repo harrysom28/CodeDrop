@@ -1,5 +1,4 @@
-import { Types } from 'mongoose';
-import { Notification, User } from '../models/index.js';
+import { getSupabase, unwrap, unwrapOne } from '../supabase.js';
 
 export const NOTIFICATION_TYPES = [
   'channel_claimed',
@@ -60,13 +59,12 @@ export function allowTipsterPush(userId: string, tipsterId: string, now = Date.n
   return true;
 }
 
-/** Test helper. */
 export function resetTipsterPushRateLimit() {
   tipsterPushAt.clear();
 }
 
 export async function enqueueNotification(input: {
-  userId: Types.ObjectId | string;
+  userId: string;
   type: NotificationType;
   title: string;
   body: string;
@@ -74,43 +72,63 @@ export async function enqueueNotification(input: {
   tipsterId?: string;
   now?: Date;
 }): Promise<{ created: boolean; pushed: boolean; reason?: string }> {
-  const user = await User.findById(input.userId).lean();
+  const sb = getSupabase();
+  const user = unwrap(
+    await sb.from('users').select('id, push_prefs, expo_push_tokens').eq('id', input.userId).maybeSingle(),
+    'notifications user lookup',
+  );
   if (!user) return { created: false, pushed: false, reason: 'user_missing' };
 
-  const prefs: PushPrefs = { ...DEFAULT_PUSH_PREFS, ...(user.pushPrefs as Partial<PushPrefs> | undefined) };
+  const prefs: PushPrefs = {
+    ...DEFAULT_PUSH_PREFS,
+    ...((user.push_prefs as Partial<PushPrefs> | null) ?? {}),
+  };
   const prefKey = TYPE_PREF[input.type];
   if (prefKey && prefs[prefKey] === false) {
     return { created: false, pushed: false, reason: 'toggled_off' };
   }
 
   if (input.type === 'tipster_pick' && input.tipsterId) {
-    if (!allowTipsterPush(String(input.userId), input.tipsterId, (input.now ?? new Date()).getTime())) {
+    if (!allowTipsterPush(input.userId, input.tipsterId, (input.now ?? new Date()).getTime())) {
       return { created: false, pushed: false, reason: 'rate_limited' };
     }
   }
 
   const quiet = inQuietHours(prefs, input.now);
-  const doc = await Notification.create({
-    userId: input.userId,
-    type: input.type,
-    title: input.title,
-    body: input.body,
-    data: input.data,
-    pushedAt: quiet ? undefined : new Date(),
-  });
+  const nowIso = new Date().toISOString();
+  const doc = unwrapOne(
+    await sb
+      .from('notifications')
+      .insert({
+        user_id: input.userId,
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        data: input.data ?? null,
+        pushed_at: quiet ? null : nowIso,
+      })
+      .select('id, pushed_at')
+      .single(),
+    'notifications create',
+  );
 
-  // Real Expo push is wired when the user has device tokens (Phase 1.6 send path).
-  if (!quiet && user.expoPushTokens?.length) {
-    await sendExpoPush(user.expoPushTokens, { title: input.title, body: input.body, data: input.data });
+  const tokens = Array.isArray(user.expo_push_tokens) ? (user.expo_push_tokens as string[]) : [];
+  if (!quiet && tokens.length) {
+    const dead = await sendExpoPush(tokens, { title: input.title, body: input.body, data: input.data });
+    if (dead.length) {
+      const remaining = tokens.filter((t) => !dead.includes(t));
+      await sb.from('users').update({ expo_push_tokens: remaining }).eq('id', input.userId);
+    }
   }
 
-  return { created: true, pushed: !quiet && !!doc.pushedAt };
+  return { created: true, pushed: !quiet && Boolean(doc.pushed_at) };
 }
 
+/** Sends Expo pushes and returns any unregistered tokens to prune. */
 async function sendExpoPush(
   tokens: string[],
   message: { title: string; body: string; data?: Record<string, unknown> },
-) {
+): Promise<string[]> {
   const payload = tokens.map((to) => ({
     to,
     sound: 'default',
@@ -119,12 +137,24 @@ async function sendExpoPush(
     data: message.data,
   }));
   try {
-    await fetch('https://exp.host/--/api/v2/push/send', {
+    const res = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (!res.ok) return [];
+    const json = (await res.json().catch(() => null)) as {
+      data?: Array<{ status?: string; details?: { error?: string } }>;
+    } | null;
+    const dead: string[] = [];
+    json?.data?.forEach((ticket, i) => {
+      if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
+        const tok = tokens[i];
+        if (tok) dead.push(tok);
+      }
+    });
+    return dead;
   } catch {
-    // Soft-fail: notification remains in-app even if Expo is unreachable.
+    return [];
   }
 }

@@ -4,19 +4,31 @@ import { apiGet, apiPost } from '@/lib/api';
 import { track } from '@/lib/analytics';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
+import { BOOKIES, BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
 import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, ScrollView, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Share, Text, View } from 'react-native';
 
 export default function SlipDetail() {
   const { id, copy } = useLocalSearchParams<{ id: string; copy?: string }>();
-  const unit = useSession((s) => s.user?.unitNaira ?? 1000);
+  const user = useSession((s) => s.user);
+  const unit = user?.unitNaira ?? 1000;
   const [sheet, setSheet] = useState(copy === '1');
+  const [copyBookie, setCopyBookie] = useState<Bookie>((user?.mainBookie as Bookie | undefined) ?? 'sportybet');
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
+
   const q = useQuery({
     queryKey: ['pick', id],
     queryFn: () => apiGet<Record<string, unknown>>(`/picks/${id}`),
   });
+
+  useEffect(() => {
+    if (q.data?.bookie && BOOKIES.includes(q.data.bookie as Bookie)) {
+      setCopyBookie(q.data.bookie as Bookie);
+    }
+  }, [q.data?.bookie]);
 
   useEffect(() => {
     if (copy === '1') {
@@ -31,6 +43,8 @@ export default function SlipDetail() {
   const legs = (p.legs as Array<Record<string, unknown>>) ?? [];
   const kickoff = p.firstKickoff ? new Date(String(p.firstKickoff)) : null;
   const closed = kickoff ? kickoff.getTime() <= Date.now() : false;
+  const locked = Boolean(p.locked);
+  const code = typeof p.code === 'string' ? p.code : null;
 
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
@@ -38,17 +52,40 @@ export default function SlipDetail() {
         <Badge kind={badgeFromVerification(String(p.verification ?? 'pick'))} />
         <Title style={{ marginTop: 12, fontSize: 22 }}>{String(p.result ?? 'pending').toUpperCase()}</Title>
         <Mono style={{ marginTop: 8 }}>{Number(p.totalOdds ?? 0).toFixed(2)} odds</Mono>
-        {legs.map((l, i) => (
-          <Card key={i} style={{ marginTop: 8 }}>
-            <Text style={{ color: theme.text, fontFamily: theme.font.uiMed }}>
-              {String(l.homeTeam)} vs {String(l.awayTeam)}
-            </Text>
-            <Body>
-              {String(l.market)} · {String(l.selection)}
-            </Body>
-            <Mono>{Number(l.odds ?? 0).toFixed(2)}</Mono>
+        {locked ? (
+          <Card style={{ marginTop: 12, backgroundColor: theme.accentSurface, borderColor: theme.accentBorder }}>
+            <Body>VIP pick — subscribe to reveal legs and booking code before kickoff.</Body>
           </Card>
-        ))}
+        ) : (
+          <>
+            {code ? (
+              <Card style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View>
+                  <Body muted style={{ fontSize: 12 }}>
+                    {p.bookie ? BOOKIE_LABELS[p.bookie as Bookie] ?? String(p.bookie) : 'Booking code'}
+                  </Body>
+                  <Mono style={{ fontSize: 20 }}>{code}</Mono>
+                </View>
+                <Button
+                  label="Share"
+                  variant="outline"
+                  onPress={() => void Share.share({ message: p.bookie ? `${String(p.bookie).toUpperCase()} code: ${code}` : code })}
+                />
+              </Card>
+            ) : null}
+            {legs.map((l, i) => (
+              <Card key={i} style={{ marginTop: 8 }}>
+                <Text style={{ color: theme.text, fontFamily: theme.font.uiMed }}>
+                  {String(l.homeTeam)} vs {String(l.awayTeam)}
+                </Text>
+                <Body>
+                  {String(l.market)} · {String(l.selection)}
+                </Body>
+                <Mono>{Number(l.odds ?? 0).toFixed(2)}</Mono>
+              </Card>
+            ))}
+          </>
+        )}
         <Body muted style={{ marginTop: 12 }}>
           Locked {p.lockedAt ? new Date(String(p.lockedAt)).toLocaleString() : ''} ·{' '}
           <Text onPress={() => router.push(`/proof/${id}`)} style={{ color: theme.accent }}>
@@ -57,9 +94,10 @@ export default function SlipDetail() {
         </Body>
         <View style={{ marginTop: 16 }}>
           <Button
-            label={closed ? 'Copy closed · games started' : 'Copy'}
-            disabled={closed}
+            label={closed ? 'Copy closed · games started' : locked ? 'VIP locked' : 'Copy'}
+            disabled={closed || locked}
             onPress={() => {
+              setCopyError(null);
               setSheet(true);
               track('copy_opened', { id });
             }}
@@ -73,14 +111,48 @@ export default function SlipDetail() {
             <View style={{ backgroundColor: theme.warnSurface, borderRadius: 12, padding: 12, marginTop: 12 }}>
               <Body style={{ color: theme.warn }}>Odds can move. You're copying the current bookie price, not a guarantee.</Body>
             </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 12 }}>
+              {BOOKIES.map((b) => {
+                const active = copyBookie === b;
+                return (
+                  <Pressable
+                    key={b}
+                    onPress={() => setCopyBookie(b)}
+                    style={{
+                      minHeight: 36,
+                      paddingHorizontal: 12,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: active ? theme.accentBorder : theme.border,
+                      backgroundColor: active ? theme.accentSurface : theme.surfaceSunken,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text style={{ color: active ? theme.accent : theme.text, fontFamily: theme.font.uiMed, fontSize: 13 }}>
+                      {BOOKIE_LABELS[b]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
             <Mono style={{ marginTop: 12 }}>Suggested stake ₦{unit.toLocaleString('en-NG')} (1u)</Mono>
+            {copyError ? <Body style={{ color: theme.loss, marginTop: 8 }}>{copyError}</Body> : null}
             <View style={{ marginTop: 16, gap: 8 }}>
               <Button
-                label="Copy & track"
+                label={copying ? 'Saving…' : 'Copy & track'}
+                disabled={copying}
                 onPress={async () => {
-                  await apiPost(`/picks/${id}/copy`, { bookie: 'sportybet', stakeNaira: unit });
-                  track('copy_completed', { id });
-                  setSheet(false);
+                  setCopying(true);
+                  setCopyError(null);
+                  try {
+                    await apiPost(`/picks/${id}/copy`, { bookie: copyBookie, stakeNaira: unit });
+                    track('copy_completed', { id });
+                    setSheet(false);
+                  } catch (e) {
+                    setCopyError((e as Error).message);
+                  } finally {
+                    setCopying(false);
+                  }
                 }}
               />
               <Button label="Close" variant="outline" onPress={() => setSheet(false)} />

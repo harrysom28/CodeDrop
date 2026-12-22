@@ -2,7 +2,7 @@ import { Body, Button, Card, Mono, Screen, Title } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 import { track } from '@/lib/analytics';
 import { theme } from '@/theme';
-import { BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
+import { BOOKIES, BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Modal, Pressable, Text, TextInput, View } from 'react-native';
@@ -55,10 +55,29 @@ export default function PostPick() {
         placeholderTextColor={theme.textMuted}
         style={input}
       />
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-        {(['sportybet', 'bet9ja', 'betking'] as Bookie[]).map((b) => (
-          <Button key={b} label={BOOKIE_LABELS[b]} variant={bookie === b ? 'primary' : 'outline'} onPress={() => setBookie(b)} />
-        ))}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+        {BOOKIES.map((b) => {
+          const active = bookie === b;
+          return (
+            <Pressable
+              key={b}
+              onPress={() => setBookie(b)}
+              style={{
+                minHeight: 38,
+                paddingHorizontal: 12,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: active ? theme.accentBorder : theme.border,
+                backgroundColor: active ? theme.accentSurface : theme.surface,
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: active ? theme.accent : theme.text, fontFamily: theme.font.uiMed, fontSize: 13 }}>
+                {BOOKIE_LABELS[b]}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
       <View style={{ marginTop: 12 }}>
         <Button label="Load legs" onPress={() => void preview()} />

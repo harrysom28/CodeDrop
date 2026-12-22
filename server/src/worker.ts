@@ -7,50 +7,74 @@ import { runSettlement } from './jobs/settle.js';
 import { snapshotOpenPickOdds } from './services/oddsSnapshots.js';
 import { buildResultsProvider } from './services/results/index.js';
 import { buildRegistry } from './services/resolvers.js';
-import { Subscription } from './models/wallet.js';
 import { settleEscrowMonth } from './services/subscriptions.js';
+import { getSupabase, unwrap } from './supabase.js';
 
 /**
  * Background worker: settlement every 10 minutes, odds snapshots every 15.
- * Run as a separate process from the API (`npm run worker`).
+ * Includes overlap guards so slow runs never stack concurrently.
  */
 const log = pino({ name: 'worker' });
 
 await connectDb();
 const provider = buildResultsProvider();
 const registry = buildRegistry();
-log.info({ auth: config.AUTH_MODE, hasResults: !!config.API_FOOTBALL_KEY }, 'worker starting');
+log.info({ auth: config.AUTH_MODE, hasResults: !!config.API_FOOTBALL_KEY, backend: 'supabase' }, 'worker starting');
 
-cron.schedule('*/10 * * * *', () => {
-  void runSettlement(provider)
-    .then((out) => log.info(out, 'settlement'))
-    .catch((err) => log.error({ err }, 'settlement failed'));
-});
+const running = new Set<string>();
+function guarded(name: string, fn: () => Promise<void>) {
+  if (running.has(name)) {
+    log.warn({ job: name }, 'skipping overlapping run');
+    return;
+  }
+  running.add(name);
+  void fn()
+    .catch((err) => log.error({ err, job: name }, `${name} failed`))
+    .finally(() => running.delete(name));
+}
 
-cron.schedule('*/15 * * * *', () => {
-  void snapshotOpenPickOdds(registry)
-    .then((n) => log.info({ snapped: n }, 'odds snapshots'))
-    .catch((err) => log.error({ err }, 'odds snapshot failed'));
-});
+cron.schedule('*/10 * * * *', () =>
+  guarded('settlement', async () => {
+    const out = await runSettlement(provider);
+    if (out.failed) log.error(out, 'settlement finished with failures');
+    else log.info(out, 'settlement');
+  }),
+);
 
-cron.schedule('*/10 * * * *', () => {
-  void runAnchoring()
-    .then((out) => log.info(out, 'anchoring'))
-    .catch((err) => log.error({ err }, 'anchoring failed'));
-});
+cron.schedule('*/15 * * * *', () =>
+  guarded('odds_snapshots', async () => {
+    const snapped = await snapshotOpenPickOdds(registry);
+    log.info({ snapped }, 'odds snapshots');
+  }),
+);
 
-cron.schedule('5 0 * * *', () => {
-  void (async () => {
-    const due = await Subscription.find({ status: 'escrow', periodEnd: { $lte: new Date() } }).limit(200);
-    for (const sub of due) {
+cron.schedule('*/10 * * * *', () =>
+  guarded('anchoring', async () => {
+    const out = await runAnchoring();
+    log.info(out, 'anchoring');
+  }),
+);
+
+cron.schedule('5 0 * * *', () =>
+  guarded('escrow', async () => {
+    const due = unwrap(
+      await getSupabase()
+        .from('subscriptions')
+        .select('id')
+        .eq('status', 'escrow')
+        .lte('period_end', new Date().toISOString())
+        .limit(200),
+      'escrow due load',
+    );
+    for (const sub of due ?? []) {
       try {
-        const out = await settleEscrowMonth(sub._id);
+        const out = await settleEscrowMonth(String(sub.id));
         log.info({ subId: sub.id, ...out }, 'escrow settled');
       } catch (err) {
         log.error({ err, subId: sub.id }, 'escrow settle failed');
       }
     }
-  })();
-});
+  }),
+);
 
 log.info('cron schedules armed');

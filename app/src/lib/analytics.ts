@@ -11,6 +11,6 @@ const provider = process.env.EXPO_PUBLIC_ANALYTICS ?? 'console';
 
 export function track(event: EventName, props?: Record<string, unknown>) {
   if (provider === 'none') return;
-  // PostHog / Firebase Analytics wired when keys exist. Never invent events.
+  // PostHog wired when keys exist. Never invent events.
   console.log('[analytics]', event, props ?? {});
 }

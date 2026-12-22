@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
 const TABS = ['all', 'consistent', 'following', 'trending', 'spotted'] as const;
 const TAB_LABELS: Record<(typeof TABS)[number], string> = {
@@ -33,7 +34,15 @@ export default function FeedScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8 }}>
         <Text style={{ flex: 1, fontFamily: theme.font.title, fontSize: 22, color: theme.text }}>CodeDrop</Text>
         <IconButton label="Notifications" onPress={() => router.push('/notifications')}>
-          <Text style={{ color: theme.text, fontSize: 16 }}>Bell</Text>
+          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"
+              stroke={theme.text}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
         </IconButton>
         <Pressable
           accessibilityLabel="Post a pick"
