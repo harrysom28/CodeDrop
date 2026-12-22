@@ -18,8 +18,8 @@ export const oauthProviders: OAuthProvider[] =
   authMode === 'supabase'
     ? (process.env.EXPO_PUBLIC_AUTH_PROVIDERS ?? '')
         .split(',')
-        .map((p) => p.trim().toLowerCase())
-        .filter((p): p is OAuthProvider => p === 'google' || p === 'apple')
+        .map((p: string) => p.trim().toLowerCase())
+        .filter((p: string): p is OAuthProvider => p === 'google' || p === 'apple')
     : [];
 
 function requireClient() {
