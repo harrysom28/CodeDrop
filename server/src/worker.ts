@@ -13,7 +13,7 @@ import { settleEscrowMonth } from './services/subscriptions.js';
 import { getSupabase, unwrap } from './supabase.js';
 
 /**
- * Background worker: decodes saved codes continuously, settles every 10 minutes, snapshots odds every 15.
+ * Background worker: decodes saved codes continuously, settles every 10 minutes, and takes closing odds if enabled.
  * Includes overlap guards so slow runs never stack concurrently.
  */
 const log = pino({ name: 'worker' });
@@ -43,12 +43,14 @@ cron.schedule('*/10 * * * *', () =>
   }),
 );
 
-cron.schedule('*/15 * * * *', () =>
-  guarded('odds_snapshots', async () => {
-    const snapped = await snapshotOpenPickOdds(registry);
-    log.info({ snapped }, 'odds snapshots');
-  }),
-);
+if (config.ODDS_SNAPSHOTS_ENABLED) {
+  cron.schedule('*/15 * * * *', () =>
+    guarded('odds_snapshots', async () => {
+      const snapped = await snapshotOpenPickOdds(registry);
+      log.info({ snapped }, 'odds snapshots');
+    }),
+  );
+}
 
 cron.schedule('*/10 * * * *', () =>
   guarded('anchoring', async () => {

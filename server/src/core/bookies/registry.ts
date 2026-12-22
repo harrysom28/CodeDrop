@@ -4,7 +4,7 @@ import { likelyBookies } from './guessBookie.js';
 
 /**
  * Wraps the per-bookie resolvers with:
- * - a cache (a code's contents never change, so each code is looked up once)
+ * - a cache (a code's games never change, so each code is looked up once; its prices do, see `fresh`)
  * - a minimum interval between requests per resolver, so we don't hammer anyone and get blocked
  * - several sources per bookie (e.g. SportyBet's own site first, Manage Bet Codes as fallback)
  * - "unknown bookie" handling: try bookies in order of how likely the code shape is
@@ -54,12 +54,13 @@ export class ResolverRegistry {
     return [...new Set(this.resolvers.map((r) => r.bookie))];
   }
 
-  async resolve(code: string, bookie: Bookie | 'unknown'): Promise<Slip | null> {
+  /** `fresh` skips the cache to get today's prices. Each call may use up a paid lookup. */
+  async resolve(code: string, bookie: Bookie | 'unknown', opts: { fresh?: boolean } = {}): Promise<Slip | null> {
     const bookies = bookie === 'unknown' ? likelyBookies(code, this.supported()) : [bookie];
     let lastError: unknown;
 
     for (const b of bookies) {
-      const cached = await this.cache.get(b, code);
+      const cached = opts.fresh ? undefined : await this.cache.get(b, code);
       if (cached) return cached;
       if (cached === null) continue; // already known not to exist on this bookie
 
@@ -68,7 +69,7 @@ export class ResolverRegistry {
       for (const r of sources) {
         try {
           const slip = await this.run(r, code);
-          await this.cache.set(b, code, slip);
+          if (!opts.fresh) await this.cache.set(b, code, slip);
           return slip;
         } catch (err) {
           if (err instanceof CodeNotFoundError) {
@@ -80,7 +81,7 @@ export class ResolverRegistry {
         }
       }
       // Only remember "missing" when every source for this bookie agreed.
-      if (sources.length && notFound === sources.length) await this.cache.set(b, code, null);
+      if (!opts.fresh && sources.length && notFound === sources.length) await this.cache.set(b, code, null);
     }
     if (lastError) throw lastError;
     return null;

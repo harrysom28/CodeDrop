@@ -59,6 +59,11 @@ const Env = z.object({
     .default('false')
     .transform((s) => s === 'true' || s === '1'),
   PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(10_000).default(2000),
+  /** Looks picks up again before kickoff to work out CLV. Uses a paid lookup per pick and kickoff. */
+  ODDS_SNAPSHOTS_ENABLED: z
+    .string()
+    .default('false')
+    .transform((s) => s === 'true' || s === '1'),
   ANCHORING_ENABLED: z
     .string()
     .default('false')

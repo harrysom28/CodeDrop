@@ -1,6 +1,6 @@
 # CodeDrop
 
-Verified tipster and copy-betting app for Nigerian bettors. Tipsters lock picks before kickoff and the records can't be faked. Booking codes are pulled in from public Telegram channels, and users copy slips straight into their own bookie.
+Verified tipster and copy-betting app for Nigerian bettors. Tipsters lock picks before kickoff and can't change them afterwards. Booking codes are pulled in from public Telegram channels, and users copy slips straight into their own bookie.
 
 > "CodeDrop" is a working name. Check CAC, the app stores and trademarks before launch.
 
@@ -79,8 +79,8 @@ Auth: `AUTH_MODE=dev` â†’ send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` â†
 - [x] **Auth:** Supabase email codes, plus optional Google/Apple (`AUTH_MODE=supabase`). Needs the dashboard setup in `supabase/README.md`.
 - [ ] **SportyBet lookup:** CloudFront 403 from this host â€” need a browser-captured fixture.
 - [x] **More bookies:** stubs + `ENABLED_BOOKIES` + `POST /convert` + team matching (need real fixtures).
-- [x] **Results feed:** API-Football mapper + admin settle + worker + odds snapshots (needs key).
-- [x] **On-chain anchoring:** Merkle roots/proofs offline; live Base write behind `ANCHORING_ENABLED`.
+- [x] **Results feed:** API-Football mapper + admin settle + worker (needs key). CLV stays blank until `ODDS_SNAPSHOTS_ENABLED=true`, which uses paid lookups.
+- [ ] **On-chain anchoring:** Merkle roots and proofs work, but only in our own database. The Base write isn't built; `ANCHORING_ENABLED` just batches roots.
 - [x] **ID verification:** Dojah/Smile interface (stub until keys); never stores raw BVN/NIN.
 - [x] **Subscriptions + escrow + wallet:** double-entry ledger; `SUBSCRIPTIONS_ENABLED=false` by default.
 - [x] **Rooms:** Supabase Realtime + REST, slow mode, reports, word filter, moderation queue.
@@ -91,7 +91,7 @@ Auth: `AUTH_MODE=dev` â†’ send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` â†
 
 ```bash
 npm run dev       # API
-npm run worker    # settlement, odds snapshots, escrow, anchoring
+npm run worker    # decoding, settlement, escrow; closing odds and Merkle batching if enabled
 npm run telegram:listen
 ```
 
