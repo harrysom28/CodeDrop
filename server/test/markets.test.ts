@@ -33,3 +33,31 @@ test('unknown markets stay pending for manual settlement', () => {
   assert.equal(settleMarket('Asian Handicap -0.5', 'Home', ft(2, 1)), 'pending');
   assert.equal(settleMarket('1X2', 'Home', { home: 0, away: 0, finished: false }), 'pending');
 });
+
+test('corners, cards and half-time markets never settle from full-time goals', () => {
+  const never: Array<[string, string]> = [
+    ['Corners', 'Over 9.5'], ['Total Corners', 'Over 9.5'], ['Over/Under', 'Over 9.5 corners'], ['Corner 1X2', 'Home'],
+    ['Total Cards', 'Under 4.5'], ['Bookings Over/Under', 'Over 3.5'], ['Over/Under', 'Over 3.5 cards'], ['Red Card', 'Yes'],
+    ['1st Half - 1X2', 'Home'], ['1H Over/Under', 'Over 0.5'], ['2H Over/Under total=0.5', 'Over'], ['HT 1X2', '1'],
+    ['Halftime Double Chance', '1X'], ['1st Half GG/NG', 'Yes'], ['Over/Under', 'Over 0.5 1st half'], ['HT/FT', '1/1'],
+    ['Home Over/Under', 'Over 1.5'], ['Home To Score', 'Yes'], ['Penalty Awarded', 'No'], ['Odd/Even', 'Odd'],
+    ['1X2 & Over/Under 2.5', 'Home & Over 2.5'], ['Handicap hcp=0:1', 'Home'], ['Multigoals', '1-2'], ['To Qualify', 'Home'],
+    ['Over/Under 2.5 (incl. extra time)', 'Over 2.5'], ['1X2', 'Home & Over 2.5'], ['Any', '1X'], ['Any', 'GG'], ['Any', 'Over 2.5'],
+  ];
+  for (const [m, s] of never) {
+    for (const score of [ft(0, 0), ft(2, 1), ft(6, 5)]) assert.equal(settleMarket(m, s, score), 'pending', `${m} / ${s}`);
+  }
+});
+
+test('a whole-number line that lands exactly is void', () => {
+  assert.equal(settleMarket('Over/Under 3', 'Over 3', ft(2, 1)), 'void');
+  assert.equal(settleMarket('Over/Under total=3', 'Under', ft(2, 1)), 'void');
+  assert.equal(settleMarket('Over/Under 3.0', 'Over 3.0', ft(2, 2)), 'won');
+  assert.equal(settleMarket('Over/Under 3', 'Under 3', ft(2, 2)), 'lost');
+});
+
+test('lines we cannot express or that disagree stay pending', () => {
+  assert.equal(settleMarket('Over/Under', 'Over 2.25', ft(3, 0)), 'pending');
+  assert.equal(settleMarket('Over/Under 2.5', 'Over 3.5', ft(3, 0)), 'pending');
+  assert.equal(settleMarket('Over/Under', 'Over', ft(3, 0)), 'pending');
+});
