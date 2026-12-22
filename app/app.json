@@ -23,7 +23,8 @@
         "expo-splash-screen",
         { "backgroundColor": "#0C0F0E" }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true

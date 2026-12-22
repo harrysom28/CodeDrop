@@ -95,4 +95,20 @@ export const BOOKIE_LABELS: Record<Bookie, string> = {
   '22bet': '22Bet',
 };
 
+/** Where "Open" goes for each bookie. Only SportyBet has a link that loads a slip from its code. */
+export const BOOKIE_LINKS: Record<Bookie, string> = {
+  sportybet: 'https://www.sportybet.com/ng/',
+  bet9ja: 'https://www.bet9ja.com/',
+  betking: 'https://www.betking.com/',
+  msport: 'https://www.msport.com/ng/',
+  betway: 'https://www.betway.com.ng/',
+  '1xbet': 'https://1xbet.ng/',
+  '22bet': 'https://22bet.ng/',
+};
+
+export function bookieLink(bookie: Bookie, code: string): string {
+  const home = BOOKIE_LINKS[bookie];
+  return bookie === 'sportybet' ? `${home}?shareCode=${encodeURIComponent(code)}&c=ng` : home;
+}
+
 export const RESPONSIBLE_GAMBLING_FOOTER = '18+ only. Bet with money you can afford to lose.';
