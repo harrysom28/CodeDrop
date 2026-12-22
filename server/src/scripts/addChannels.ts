@@ -1,14 +1,6 @@
 import { connectDb } from '../db.js';
-import { Channel } from '../models/index.js';
+import { getSupabase, unwrap } from '../supabase.js';
 
-/**
- * Add Telegram channels to track, straight into the database.
- *
- *   npx tsx src/scripts/addChannels.ts @channel1 @channel2 t.me/channel3
- *
- * Then run `npm run telegram:join` to join them (10 per run, slowly).
- * Channels that turn out to be private or invalid get disabled automatically by the join script.
- */
 const names = process.argv
   .slice(2)
   .flatMap((a) => a.split(/[\s,]+/))
@@ -24,19 +16,19 @@ if (!valid.length) {
 }
 
 await connectDb();
-let added = 0;
-for (const username of valid) {
-  const res = await Channel.updateOne(
-    { source: 'telegram', username },
-    { $setOnInsert: { enabled: true } },
-    { upsert: true },
-  );
-  if (res.upsertedCount) added++;
-}
+const sb = getSupabase();
+const rows = valid.map((username) => ({ source: 'telegram', username, enabled: true }));
+const inserted = unwrap(
+  await sb.from('channels').upsert(rows, { onConflict: 'source,username', ignoreDuplicates: true }).select('id'),
+  'addChannels upsert',
+);
+const added = inserted?.length ?? 0;
 
-const total = await Channel.countDocuments({ source: 'telegram', enabled: true, optedOut: false });
-const joined = await Channel.countDocuments({ source: 'telegram', enabled: true, optedOut: false, joinedAt: { $ne: null } });
+const [totalRes, joinedRes] = await Promise.all([
+  sb.from('channels').select('id', { count: 'exact', head: true }).eq('source', 'telegram').eq('enabled', true).eq('opted_out', false),
+  sb.from('channels').select('id', { count: 'exact', head: true }).eq('source', 'telegram').eq('enabled', true).eq('opted_out', false).not('joined_at', 'is', null),
+]);
 console.log(`Added ${added} new, ${valid.length - added} already tracked.`);
 if (invalid.length) console.log(`Skipped (not valid usernames): ${invalid.join(', ')}`);
-console.log(`Tracking ${total} channels, ${joined} joined. Next: npm run telegram:join`);
+console.log(`Tracking ${totalRes.count ?? 0} channels, ${joinedRes.count ?? 0} joined. Next: npm run telegram:join`);
 process.exit(0);

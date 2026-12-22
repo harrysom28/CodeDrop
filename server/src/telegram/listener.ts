@@ -1,91 +1,139 @@
 import { Api } from 'telegram';
+import type { TelegramClient } from 'telegram';
+import { EditedMessage, type EditedMessageEvent } from 'telegram/events/EditedMessage.js';
 import { NewMessage, type NewMessageEvent } from 'telegram/events/index.js';
 import pino from 'pino';
-import { connectDb, mongoSpottedStore } from '../db.js';
-import { Channel } from '../models/index.js';
-import { completeClaim } from '../services/claim.js';
-import { ingestPost } from '../services/ingest.js';
-import { enqueueNotification } from '../services/notifications.js';
-import { buildRegistry } from '../services/resolvers.js';
+import { connectDb } from '../db.js';
+import { getSupabase, unwrap } from '../supabase.js';
 import { telegramClient } from './client.js';
+import { NoReaderError, readerSessions, withReader, type PooledReader } from './readers.js';
+import { handlePost, sweepChannel } from './sweep.js';
 
-/**
- * Long-running process: receives every new post from the channels the reader account has joined,
- * pulls booking codes out of it and stores them as Spotted slips. Runs on a server under a process
- * manager (pm2 / Docker restart policy), separate from the API.
- */
+/** Saves codes from tracked channels. The worker decodes them, so both need to be running. */
+
 const log = pino({ name: 'telegram-listener' });
 
-await connectDb();
-const resolver = buildRegistry();
-const store = mongoSpottedStore();
+type Reader = PooledReader & { client: TelegramClient };
 
-// Only ingest channels we track and that haven't opted out. Refreshed every 5 minutes.
-let tracked = new Set<string>();
+await connectDb();
+
+interface Tracked {
+  id: string;
+  username: string;
+  lastMessageId: number | null;
+}
+let tracked = new Map<string, Tracked>();
 async function refreshTracked() {
-  const rows = await Channel.find({ source: 'telegram', enabled: true, optedOut: false }, { username: 1 }).lean();
-  tracked = new Set(rows.map((r) => r.username.toLowerCase()));
-  log.info({ count: tracked.size }, 'tracked channels refreshed');
+  const rows = unwrap(
+    await getSupabase()
+      .from('channels')
+      .select('id, username, last_message_id')
+      .eq('source', 'telegram')
+      .eq('enabled', true)
+      .eq('opted_out', false),
+    'tracked channels',
+  );
+  tracked = new Map(
+    (rows ?? []).map((r) => {
+      const username = String(r.username).toLowerCase();
+      return [username, { id: String(r.id), username, lastMessageId: r.last_message_id === null ? null : Number(r.last_message_id) }];
+    }),
+  );
 }
 await refreshTracked();
-setInterval(() => void refreshTracked().catch((err) => log.error(err)), 5 * 60_000);
+log.info({ count: tracked.size }, 'tracked channels loaded');
 
-// Heartbeat for /health (Phase 1.11). Written every minute.
+// Heartbeat for /health — inserts/updates a job_runs row every minute, while a reader is connected.
 setInterval(() => {
-  void Channel.db
-    .collection('jobruns')
-    .updateOne(
-      { job: 'telegram_heartbeat' },
-      { $set: { job: 'telegram_heartbeat', finishedAt: new Date(), ok: true } },
-      { upsert: true },
-    )
-    .catch((err) => log.error({ err }, 'heartbeat failed'));
+  if (!readers.some((r) => r.connected())) return;
+  void (async () => {
+    const sb = getSupabase();
+    const { data: existing } = await sb
+      .from('job_runs')
+      .select('id')
+      .eq('job', 'telegram_heartbeat')
+      .order('finished_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (existing) {
+      await sb.from('job_runs').update({ finished_at: new Date().toISOString(), ok: true }).eq('id', existing.id);
+    } else {
+      await sb.from('job_runs').insert({ job: 'telegram_heartbeat', finished_at: new Date().toISOString(), ok: true });
+    }
+  })().catch((err) => log.error({ err }, 'heartbeat failed'));
 }, 60_000);
 
-const client = telegramClient();
-await client.connect();
-log.info('connected to Telegram');
+/** One Telegram account. Several can run side by side; see TELEGRAM_EXTRA_SESSIONS. */
+const readers: Reader[] = [];
+for (const [i, session] of readerSessions().entries()) {
+  const client = telegramClient(session);
+  try {
+    await client.connect();
+    if (!(await client.checkAuthorization())) throw new Error('logged out; run npm run telegram:login again');
+  } catch (err) {
+    log.error({ err, reader: i + 1 }, 'reader could not start');
+  }
+  // Kept even if it failed, so the other readers' channels don't all change hands.
+  readers.push({
+    client,
+    iterMessages: (channel, opts) => client.iterMessages(channel, opts),
+    connected: () => Boolean(client.connected),
+    restUntil: 0,
+  });
+}
+if (!readers.some((r) => r.connected())) throw new Error('No Telegram reader could connect');
+log.info({ readers: readers.filter((r) => r.connected()).length }, 'connected to Telegram');
 
-async function onMessage(event: NewMessageEvent) {
+let sweeping = false;
+/** Picks up new channels and every post the live updates missed. */
+async function sweepAll(recheckEdits = false) {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    await refreshTracked();
+    for (const ch of tracked.values()) {
+      try {
+        const out = await withReader(readers, ch.username, (r) => sweepChannel(r, ch, new Date(), { recheckEdits }));
+        if (out.codes) log.info({ channel: ch.username, ...out }, 'caught up');
+        if (out.truncated) log.warn({ channel: ch.username }, 'too many missed posts, the oldest were skipped');
+      } catch (err) {
+        log.error({ err, channel: ch.username }, 'sweep failed');
+        if (err instanceof NoReaderError) break; // the next sweep carries on from each bookmark
+      }
+    }
+  } catch (err) {
+    log.error({ err }, 'sweep failed');
+  } finally {
+    sweeping = false;
+  }
+}
+
+/** New posts and edits from any tracked channel. Two readers seeing the same post is harmless. */
+async function onMessage(event: NewMessageEvent | EditedMessageEvent) {
   const msg = event.message;
-  const text = msg.message ?? '';
-  if (!text) return; // photo-only posts: OCR is a later addition
   const chat = await msg.getChat();
   if (!(chat instanceof Api.Channel) || !chat.username) return;
   const username = chat.username.toLowerCase();
   if (!tracked.has(username)) return;
-
-  const claim = await completeClaim(username, text);
-  if (claim.claimed && claim.userId) {
-    await enqueueNotification({
-      userId: claim.userId,
-      type: 'channel_claimed',
-      title: 'Channel claimed',
-      body: `@${username} is now linked to your CodeDrop profile. Spotted history stays labelled and off the leaderboard.`,
-      data: { username },
-    });
-    log.info({ channel: username, userId: claim.userId.toString() }, 'channel claimed');
-  }
-
-  const outcomes = await ingestPost(
-    {
-      source: 'telegram',
-      channel: `@${username}`,
-      messageId: String(msg.id),
-      url: `https://t.me/${username}/${msg.id}`,
-      postedAt: new Date(msg.date * 1000),
-      text,
-    },
-    { resolver, store },
-  );
-  if (outcomes.length) log.info({ channel: username, outcomes }, 'post ingested');
+  const codes = await handlePost(username, msg);
+  if (codes) log.info({ channel: username, codes }, 'codes saved');
 }
+const live = (e: NewMessageEvent | EditedMessageEvent) => {
+  onMessage(e).catch((err) => log.error({ err }, 'saving a post failed; a later sweep retries it'));
+};
 
-client.addEventHandler((e: NewMessageEvent) => {
-  onMessage(e).catch((err) => log.error({ err }, 'ingest failed'));
-}, new NewMessage({}));
+// Catch up before listening, so older posts are credited first.
+await sweepAll(true);
+for (const { client } of readers) {
+  client.addEventHandler(live, new NewMessage({}));
+  client.addEventHandler(live, new EditedMessage({}));
+}
+setInterval(() => void sweepAll(), 5 * 60_000);
+// Edits missed during a dropped connection. Offset so it doesn't land on a normal sweep.
+setInterval(() => void sweepAll(true), 62 * 60_000);
+log.info('listening');
 
 process.on('SIGTERM', async () => {
-  await client.disconnect();
+  await Promise.allSettled(readers.map((r) => r.client.disconnect()));
   process.exit(0);
 });

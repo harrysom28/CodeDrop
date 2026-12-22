@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { outcomeKey } from './markets.js';
 import type { Leg } from './types.js';
 
 /**
@@ -38,6 +39,6 @@ export function verifyCommit(p: PickPayload, salt: string, hash: string): boolea
 
 /** Identity of a slip regardless of who posted it or which bookie code: used to merge duplicates. */
 export function slipKey(legs: Array<Pick<Leg, 'eventId' | 'market' | 'selection'>>): string {
-  const parts = legs.map((l) => `${l.eventId}|${l.market}|${l.selection}`.toLowerCase()).sort();
+  const parts = legs.map((l) => `${l.eventId.toLowerCase()}|${outcomeKey(l.market, l.selection)}`).sort();
   return createHash('sha256').update(parts.join('#')).digest('hex').slice(0, 32);
 }

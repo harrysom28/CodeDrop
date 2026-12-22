@@ -1,18 +1,18 @@
 import { Router } from 'express';
-import { Types } from 'mongoose';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { rankTipsters, scoreTipster, type SettledPickStat } from '../core/ranking.js';
-import { Channel, Follow, PickModel, SpottedSlip, User } from '../models/index.js';
+import { MIN_SETTLED_PICKS, PRIOR_STAKE_UNITS, rankTipsters, scoreTotals } from '../core/ranking.js';
 import { HttpError } from '../errors.js';
 import { requireAdmin, requireUser } from '../middleware/auth.js';
 import { channelRecordFor, startChannelClaim } from '../services/claim.js';
 import { annotate, consistentFeed, rankFeed } from '../core/quality.js';
 import { pickCandidates, recentWinners, spottedCandidates } from '../services/feed.js';
+import { presentPublicProfile, type DbUserRow } from '../services/users.js';
+import { getSupabase, isUuid, unwrap } from '../supabase.js';
 
-function idParam(v: unknown, what: string): Types.ObjectId {
-  if (typeof v !== 'string' || !Types.ObjectId.isValid(v)) throw new HttpError(404, `${what} not found`);
-  return new Types.ObjectId(v);
+function uuidParam(v: unknown, what: string): string {
+  if (!isUuid(v)) throw new HttpError(404, `${what} not found`);
+  return v;
 }
 
 function usernameParam(v: unknown): string {
@@ -20,26 +20,46 @@ function usernameParam(v: unknown): string {
   return v.replace(/^@/, '').toLowerCase();
 }
 
-async function tipsterStats(match: Record<string, unknown>) {
-  const rows = await PickModel.aggregate<{ _id: Types.ObjectId; picks: SettledPickStat[] }>([
-    { $match: { result: { $in: ['won', 'lost', 'void'] }, ...match } },
-    { $sort: { settledAt: 1 } },
-    { $group: { _id: '$tipsterId', picks: { $push: { stakeUnits: '$stakeUnits', profitUnits: '$profitUnits', clv: '$clv' } } } },
-  ]);
-  return rows.map((r) => scoreTipster(r._id.toString(), r.picks));
+/** Only source-verified (bookie-resolved) picks count toward a tipster's official record. */
+async function tipsterScores(opts: { since?: string; tipsterId?: string; leaderboard?: boolean }) {
+  const rows = unwrap(
+    await getSupabase().rpc('tipster_totals', {
+      p_since: opts.since ?? null,
+      p_tipster_id: opts.tipsterId ?? null,
+      p_id_verified_only: Boolean(opts.leaderboard),
+      p_min_settled: opts.leaderboard ? MIN_SETTLED_PICKS : 1,
+      p_prior_stake: PRIOR_STAKE_UNITS,
+    }),
+    'tipster_totals',
+  ) as Array<{
+    tipster_id: string;
+    handle: string | null;
+    display_name: string | null;
+    settled: number;
+    staked: number;
+    profit: number;
+    avg_clv: number | null;
+    max_drawdown: number;
+  }>;
+  return rows.map((t) => ({
+    ...scoreTotals(t.tipster_id, {
+      settled: t.settled,
+      staked: t.staked,
+      profit: t.profit,
+      avgClv: t.avg_clv ?? undefined,
+      maxDrawdown: t.max_drawdown,
+    }),
+    tipster: { _id: t.tipster_id, id: t.tipster_id, handle: t.handle, displayName: t.display_name },
+  }));
 }
 
 export function socialRouter() {
   const r = Router();
 
-  // ── Feed ──────────────────────────────────────────────────────────────────
-  // Ranking and labels live in core/quality.ts. Nothing is hidden for being low quality: weaker
-  // sources sink and carry an honest label, so the feed is never empty in the early days.
   r.get('/feed', async (req, res) => {
     const tab = z.enum(['all', 'consistent', 'following', 'trending', 'spotted']).default('all').parse(req.query.tab);
     const now = new Date();
     const viewer = { userId: req.userId };
-    const upcoming = { firstKickoff: { $gt: now }, result: 'pending' };
 
     if (tab === 'spotted') {
       return res.json({ tab, items: rankFeed(await spottedCandidates(now), now) });
@@ -47,12 +67,21 @@ export function socialRouter() {
 
     if (tab === 'following') {
       if (!req.userId) throw new HttpError(401, 'Sign in to see who you follow');
-      const follows = await Follow.find({ followerId: req.userId }, { tipsterId: 1 }).lean();
-      const picks = await pickCandidates({ ...upcoming, tipsterId: { $in: follows.map((f) => f.tipsterId) } }, viewer);
+      const follows = unwrap(
+        await getSupabase().from('follows').select('tipster_id').eq('follower_id', req.userId),
+        'follows list',
+      );
+      const picks = await pickCandidates(
+        { tipsterIds: (follows ?? []).map((f) => String(f.tipster_id)), now },
+        viewer,
+      );
       return res.json({ tab, items: rankFeed(picks, now) });
     }
 
-    const [picks, spotted] = await Promise.all([pickCandidates(upcoming, viewer), spottedCandidates(now)]);
+    const [picks, spotted] = await Promise.all([
+      pickCandidates({ now }, viewer),
+      spottedCandidates(now),
+    ]);
 
     if (tab === 'consistent') {
       const out = consistentFeed([...picks, ...spotted], now);
@@ -60,7 +89,6 @@ export function socialRouter() {
     }
 
     if (tab === 'trending') {
-      // Most copied picks, then slips posted by the most channels.
       const heat = (c: (typeof picks)[number]) =>
         c.kind === 'pick' ? Number(c.item.copyCount ?? 0) * 3 : Number(c.item.alsoPostedBy ?? 0);
       const ranked = [...picks, ...spotted].sort((a, b) => heat(b) - heat(a)).slice(0, 50);
@@ -70,61 +98,75 @@ export function socialRouter() {
     res.json({ tab, items: rankFeed([...picks, ...spotted], now) });
   });
 
-  /** "Recent verified winners" strip at the top of the feed. */
   r.get('/feed/winners', async (req, res) => {
     const hours = z.coerce.number().int().min(6).max(168).default(36).parse(req.query.hours);
     res.json(await recentWinners(new Date(), hours));
   });
 
-  // ── Follows ───────────────────────────────────────────────────────────────
   r.post('/follows/:tipsterId', requireUser, async (req, res) => {
-    const tipsterId = idParam(req.params.tipsterId, 'Tipster');
-    if (tipsterId.equals(req.userId!)) throw new HttpError(400, "You can't follow yourself");
-    await Follow.updateOne({ followerId: req.userId, tipsterId }, { $setOnInsert: { alerts: true } }, { upsert: true });
+    const tipsterId = uuidParam(req.params.tipsterId, 'Tipster');
+    if (tipsterId === req.userId!) throw new HttpError(400, "You can't follow yourself");
+    unwrap(
+      await getSupabase()
+        .from('follows')
+        .upsert({ follower_id: req.userId!, tipster_id: tipsterId, alerts: true }, { onConflict: 'follower_id,tipster_id', ignoreDuplicates: true }),
+      'follows add',
+    );
     res.status(204).end();
   });
 
   r.delete('/follows/:tipsterId', requireUser, async (req, res) => {
-    await Follow.deleteOne({ followerId: req.userId, tipsterId: idParam(req.params.tipsterId, 'Tipster') });
+    const tipsterId = uuidParam(req.params.tipsterId, 'Tipster');
+    unwrap(
+      await getSupabase().from('follows').delete().eq('follower_id', req.userId!).eq('tipster_id', tipsterId),
+      'follows remove',
+    );
     res.status(204).end();
   });
 
-  // ── Leaderboard & profiles ────────────────────────────────────────────────
   r.get('/leaderboard', async (req, res) => {
     const days = z.coerce.number().int().min(7).max(365).optional().parse(req.query.days);
-    const match = days ? { settledAt: { $gte: new Date(Date.now() - days * 86_400_000) } } : {};
-    // Only ID-verified tipsters can rank (one person, one account).
-    const verified = await User.find({ idVerified: true }, { _id: 1, handle: 1, displayName: 1 }).lean();
-    const byId = new Map(verified.map((u) => [u._id.toString(), u]));
-    const scores = (await tipsterStats(match)).filter((s) => byId.has(s.tipsterId));
-    const ranked = rankTipsters(scores).map((s) => ({ ...s, tipster: byId.get(s.tipsterId) }));
-    res.json({ items: ranked });
+    const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined;
+    res.json({ items: rankTipsters(await tipsterScores({ since, leaderboard: true })) });
   });
 
   r.get('/tipsters/:id', async (req, res) => {
-    const user = await User.findById(idParam(req.params.id, 'Tipster'), { phone: 0 }).lean();
-    if (!user) throw new HttpError(404, 'Tipster not found');
-    const [score] = await tipsterStats({ tipsterId: user._id });
-    const followers = await Follow.countDocuments({ tipsterId: user._id });
-    const isFollowing = req.userId ? !!(await Follow.exists({ followerId: req.userId, tipsterId: user._id })) : false;
-    res.json({ tipster: user, score: score ?? null, followers, isFollowing });
+    const id = uuidParam(req.params.id, 'Tipster');
+    const sb = getSupabase();
+    const user = unwrap(await sb.from('users').select('id, handle, display_name, id_verified, created_at, deleted_at').eq('id', id).maybeSingle(), 'tipsters get');
+    if (!user || user.deleted_at) throw new HttpError(404, 'Tipster not found');
+    const [[scored], followersRes, followCheck] = await Promise.all([
+      tipsterScores({ tipsterId: id }),
+      sb.from('follows').select('follower_id', { count: 'exact', head: true }).eq('tipster_id', id),
+      req.userId
+        ? sb.from('follows').select('follower_id').eq('follower_id', req.userId).eq('tipster_id', id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+    const { tipster: _tipster, ...score } = scored ?? {};
+    void _tipster;
+    res.json({
+      tipster: presentPublicProfile(user as DbUserRow),
+      score: scored ? score : null,
+      followers: followersRes.count ?? 0,
+      isFollowing: Boolean(followCheck.data),
+    });
   });
 
-  // ── Tracked channels (admin) & claim flow ─────────────────────────────────
   r.post('/admin/channels', requireAdmin, async (req, res) => {
     const body = z.object({ usernames: z.array(z.string().regex(/^@?[A-Za-z0-9_]{4,32}$/)).min(1).max(200) }).parse(req.body);
-    const ops = body.usernames.map((u) => ({
-      updateOne: {
-        filter: { source: 'telegram', username: u.replace(/^@/, '').toLowerCase() },
-        update: { $setOnInsert: { enabled: true } },
-        upsert: true,
-      },
+    const rows = body.usernames.map((u) => ({
+      source: 'telegram',
+      username: u.replace(/^@/, '').toLowerCase(),
+      enabled: true,
     }));
-    const result = await Channel.bulkWrite(ops);
-    res.json({ added: result.upsertedCount });
+    const { data, error } = await getSupabase()
+      .from('channels')
+      .upsert(rows, { onConflict: 'source,username', ignoreDuplicates: true })
+      .select('id');
+    if (error) throw new Error(`admin channels upsert: ${error.message}`);
+    res.json({ added: data?.length ?? 0 });
   });
 
-  /** Private record of a channel, for the claim screen and our recruiting. */
   r.get('/channels/:username/record', requireAdmin, async (req, res) => {
     res.json(await channelRecordFor(usernameParam(req.params.username)));
   });
@@ -134,26 +176,39 @@ export function socialRouter() {
     res.json(out);
   });
 
-  /** Claimant's Spotted history for their claimed channel (never mixed into leaderboard). */
   r.get('/me/channel-record', requireUser, async (req, res) => {
-    const channel = await Channel.findOne({ claimedBy: req.userId, source: 'telegram' }).lean();
+    const channel = unwrap(
+      await getSupabase()
+        .from('channels')
+        .select('username')
+        .eq('claimed_by', req.userId!)
+        .eq('source', 'telegram')
+        .maybeSingle(),
+      'me channel record lookup',
+    );
     if (!channel) throw new HttpError(404, 'No claimed channel');
-    res.json(await channelRecordFor(channel.username));
+    res.json(await channelRecordFor(String(channel.username)));
   });
 
-  /**
-   * Owner asked to be removed: stop ingesting and hide everything from them.
-   * Signed-in claimant can opt out their own channel; admins can opt out any.
-   */
   r.post('/channels/:username/opt-out', requireUser, async (req, res) => {
     const username = usernameParam(req.params.username);
-    const channel = await Channel.findOne({ source: 'telegram', username });
-    const isAdmin = config.ADMIN_USER_IDS.includes(req.userId!.toString());
-    const isOwner = channel?.claimedBy?.equals(req.userId!) || channel?.claimRequestedBy?.equals(req.userId!);
-    if (!isAdmin && !isOwner) throw new HttpError(403, 'Only the claimant or an admin can opt out');
-    await Channel.updateOne({ source: 'telegram', username }, { $set: { optedOut: true, enabled: false } }, { upsert: true });
-    await SpottedSlip.updateMany({}, { $pull: { sightings: { channel: `@${username}` } } });
-    await SpottedSlip.deleteMany({ 'firstSighting.channel': `@${username}`, sightings: { $size: 0 } });
+    const sb = getSupabase();
+    const channel = unwrap(
+      await sb.from('channels').select('claimed_by').eq('source', 'telegram').eq('username', username).maybeSingle(),
+      'opt-out lookup',
+    );
+    // Merely starting a claim proves nothing, so only a completed one counts.
+    const isAdmin = config.ADMIN_USER_IDS.includes(req.userId!);
+    if (!isAdmin && channel?.claimed_by !== req.userId) {
+      throw new HttpError(403, 'Claim this channel first, then you can opt it out');
+    }
+    // A database trigger erases what we hold from the channel and refuses anything new.
+    unwrap(
+      await sb
+        .from('channels')
+        .upsert({ source: 'telegram', username, opted_out: true, enabled: false }, { onConflict: 'source,username' }),
+      'opt-out channel',
+    );
     res.status(204).end();
   });
 

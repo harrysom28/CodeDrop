@@ -5,8 +5,11 @@ import type { Leg } from '../core/types.js';
 /** What a viewer may see of a pick. VIP picks stay hidden from non-subscribers until they settle. */
 export function presentPick(
   pick: {
-    _id: unknown;
+    id?: unknown;
+    _id?: unknown;
     tipsterId: unknown;
+    bookie?: string | null;
+    code?: string | null;
     visibility: string;
     result: string;
     legs: unknown[];
@@ -22,6 +25,8 @@ export function presentPick(
   const canSeeContent = pick.visibility === 'public' || viewer.isOwner || viewer.isSubscriber || settled;
   return {
     ...rest,
+    bookie: canSeeContent ? pick.bookie : null,
+    code: canSeeContent ? pick.code : null,
     legs: canSeeContent ? pick.legs : [],
     note: canSeeContent ? pick.note : undefined,
     locked: !canSeeContent,

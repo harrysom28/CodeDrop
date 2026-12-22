@@ -7,7 +7,8 @@ import { config } from '../config.js';
 import { telegramClient } from './client.js';
 
 /**
- * One-off: logs the reader account in and saves the session to .env as TELEGRAM_SESSION.
+ * One-off: logs the reader account in and saves the session to .env as TELEGRAM_SESSION
+ * (or adds it to TELEGRAM_EXTRA_SESSIONS with --extra).
  *
  * Unlike GramJS's built-in login, this says WHERE Telegram sent the code (app, SMS, call, email…)
  * and lets you ask for it again by another method. The session is written to .env only, never printed.
@@ -60,12 +61,17 @@ function fatal(err: unknown): never {
   process.exit(1);
 }
 
+/** `--extra` adds another reader account and leaves the first one alone. */
+const extra = process.argv.includes('--extra');
+
 function saveSession(session: string) {
   const envPath = resolve(process.cwd(), '.env');
-  const line = `TELEGRAM_SESSION=${session}`;
+  const name = extra ? 'TELEGRAM_EXTRA_SESSIONS' : 'TELEGRAM_SESSION';
+  const line = `${name}=${extra ? [...config.TELEGRAM_EXTRA_SESSIONS, session].join(',') : session}`;
+  const existing = new RegExp(`^${name}=.*$`, 'm');
   const text = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
-  const next = /^TELEGRAM_SESSION=.*$/m.test(text)
-    ? text.replace(/^TELEGRAM_SESSION=.*$/m, line)
+  const next = existing.test(text)
+    ? text.replace(existing, () => line)
     : `${text.replace(/\n?$/, '\n')}${line}\n`;
   writeFileSync(envPath, next);
   return envPath;

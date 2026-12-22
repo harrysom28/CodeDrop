@@ -1,9 +1,38 @@
 import { Body, Button, Card, Mono, Screen, Title } from '@/components/ui';
 import { apiPost } from '@/lib/api';
 import { theme } from '@/theme';
-import { BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
+import { BOOKIES, BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+
+function BookieChips({ value, onChange }: { value: Bookie; onChange: (b: Bookie) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+      {BOOKIES.map((b) => {
+        const active = value === b;
+        return (
+          <Pressable
+            key={b}
+            onPress={() => onChange(b)}
+            style={{
+              minHeight: 38,
+              paddingHorizontal: 12,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: active ? theme.accentBorder : theme.border,
+              backgroundColor: active ? theme.accentSurface : theme.surface,
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ color: active ? theme.accent : theme.text, fontFamily: theme.font.uiMed, fontSize: 13 }}>
+              {BOOKIE_LABELS[b]}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
 
 export default function Convert() {
   const [code, setCode] = useState('');
@@ -17,7 +46,7 @@ export default function Convert() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await apiPost('/convert', { code, from, to }));
+      setResult(await apiPost('/convert', { code: code.trim().toUpperCase(), from, to }));
     } catch (e) {
       setResult(null);
       setError((e as Error).message);
@@ -48,8 +77,10 @@ export default function Convert() {
           fontFamily: theme.font.mono,
         }}
       />
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-        <Button label={BOOKIE_LABELS[from]} variant="outline" onPress={() => setFrom(from === 'sportybet' ? 'bet9ja' : 'sportybet')} />
+      <Body muted style={{ marginTop: 16, marginBottom: 8 }}>From</Body>
+      <BookieChips value={from} onChange={setFrom} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14, marginBottom: 8 }}>
+        <Body muted style={{ flex: 1 }}>To</Body>
         <Button
           label="Swap"
           variant="ghost"
@@ -58,11 +89,16 @@ export default function Convert() {
             setTo(from);
           }}
         />
-        <Button label={BOOKIE_LABELS[to]} variant="outline" onPress={() => setTo(to === 'bet9ja' ? 'msport' : 'bet9ja')} />
       </View>
-      <View style={{ marginTop: 16 }}>
-        <Button label={busy ? 'Converting' : 'Convert'} disabled={busy || code.length < 4} onPress={() => void run()} />
+      <BookieChips value={to} onChange={setTo} />
+      <View style={{ marginTop: 20 }}>
+        <Button
+          label={busy ? 'Converting' : 'Convert'}
+          disabled={busy || code.trim().length < 4 || from === to}
+          onPress={() => void run()}
+        />
       </View>
+      {from === to ? <Body style={{ color: theme.warn, marginTop: 8 }}>Pick two different bookies.</Body> : null}
       {error ? <Body style={{ color: theme.loss, marginTop: 12 }}>{error}</Body> : null}
       {result ? (
         <Card style={{ marginTop: 16 }}>

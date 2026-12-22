@@ -57,7 +57,7 @@ export default function TipsterProfile() {
           ))}
         </View>
         <Body muted style={{ marginTop: 16 }}>
-          Every pick locked on-chain before kickoff · Audit record
+          Every pick hashed & timestamped before kickoff · Audit record
         </Body>
         <Card style={{ marginTop: 12, backgroundColor: theme.accentSurface, borderColor: theme.accentBorder }}>
           <Body>VIP stays in escrow for the month. Positive verified month pays the tipster minus the platform fee. Negative month refunds 50%.</Body>

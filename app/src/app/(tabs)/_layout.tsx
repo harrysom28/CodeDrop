@@ -1,3 +1,4 @@
+import { PlayGate } from '@/components/PlayGate';
 import { TabIcon } from '@/components/TabIcons';
 import { theme } from '@/theme';
 import { Tabs } from 'expo-router';
@@ -14,6 +15,7 @@ function Label({ name, focused }: { name: string; focused: boolean }) {
 export default function TabsLayout() {
   return (
     <Tabs
+      screenLayout={({ children, route }) => (route.name === 'me' ? <>{children}</> : <PlayGate>{children}</PlayGate>)}
       screenOptions={{
         headerStyle: { backgroundColor: theme.bg },
         headerTintColor: theme.text,

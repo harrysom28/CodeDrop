@@ -1,16 +1,10 @@
 import { Router } from 'express';
-import { Types } from 'mongoose';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
+import { mapRoom, mapRoomMessage } from '../mappers.js';
 import { requireAdmin, requireUser } from '../middleware/auth.js';
-import { Room, RoomBan, RoomMessage } from '../models/rooms.js';
-import {
-  agreeMessage,
-  listRooms,
-  moderationQueue,
-  postMessage,
-  reportMessage,
-} from '../services/rooms.js';
+import { agreeMessage, listRooms, moderationQueue, postMessage, reportMessage } from '../services/rooms.js';
+import { getSupabase, isUuid, unwrap } from '../supabase.js';
 
 export function roomsRouter() {
   const r = Router();
@@ -20,12 +14,18 @@ export function roomsRouter() {
   });
 
   r.get('/rooms/:id/messages', async (req, res) => {
-    if (!Types.ObjectId.isValid(req.params.id)) throw new HttpError(404, 'Room not found');
-    const items = await RoomMessage.find({ roomId: req.params.id, hidden: { $ne: true } })
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
-    res.json({ items: items.reverse() });
+    if (!isUuid(req.params.id)) throw new HttpError(404, 'Room not found');
+    const rows = unwrap(
+      await getSupabase()
+        .from('room_messages')
+        .select('id, room_id, author_label, kind, text, pick_id, poll, agree_count, hidden, created_at')
+        .eq('room_id', req.params.id)
+        .eq('hidden', false)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      'room messages list',
+    );
+    res.json({ items: (rows ?? []).reverse().map((m) => mapRoomMessage(m as Record<string, unknown>)) });
   });
 
   r.post('/rooms/:id/messages', requireUser, async (req, res) => {
@@ -39,33 +39,50 @@ export function roomsRouter() {
   });
 
   r.post('/rooms/messages/:id/report', requireUser, async (req, res) => {
-    const msg = await reportMessage(String(req.params.id), req.userId!);
-    res.json({ reportCount: msg.reportCount, hidden: msg.hidden });
+    const out = await reportMessage(String(req.params.id), req.userId!);
+    res.json(out);
   });
 
   r.post('/rooms/messages/:id/agree', requireUser, async (req, res) => {
-    const msg = await agreeMessage(String(req.params.id), req.userId!);
-    res.json({ agreeCount: msg.agreeCount });
+    const out = await agreeMessage(String(req.params.id), req.userId!);
+    res.json(out);
   });
 
   r.post('/rooms/:id/mute', requireUser, requireAdmin, async (req, res) => {
+    if (!isUuid(req.params.id)) throw new HttpError(404, 'Room not found');
     const body = z
       .object({ userId: z.string(), minutes: z.number().int().min(1).max(7 * 24 * 60).default(60) })
       .parse(req.body);
-    await RoomBan.updateOne(
-      { roomId: req.params.id, userId: body.userId },
-      { $set: { mutedUntil: new Date(Date.now() + body.minutes * 60_000) } },
-      { upsert: true },
+    if (!isUuid(body.userId)) throw new HttpError(400, 'Invalid userId');
+    unwrap(
+      await getSupabase().from('room_bans').upsert(
+        {
+          room_id: req.params.id,
+          user_id: body.userId,
+          muted_until: new Date(Date.now() + body.minutes * 60_000).toISOString(),
+        },
+        { onConflict: 'room_id,user_id' },
+      ),
+      'room mute',
     );
     res.status(204).end();
   });
 
   r.post('/rooms/:id/ban', requireUser, requireAdmin, async (req, res) => {
+    if (!isUuid(req.params.id)) throw new HttpError(404, 'Room not found');
     const body = z.object({ userId: z.string(), reason: z.string().max(200).optional() }).parse(req.body);
-    await RoomBan.updateOne(
-      { roomId: req.params.id, userId: body.userId },
-      { $set: { banned: true, reason: body.reason } },
-      { upsert: true },
+    if (!isUuid(body.userId)) throw new HttpError(400, 'Invalid userId');
+    unwrap(
+      await getSupabase().from('room_bans').upsert(
+        {
+          room_id: req.params.id,
+          user_id: body.userId,
+          banned: true,
+          reason: body.reason ?? null,
+        },
+        { onConflict: 'room_id,user_id' },
+      ),
+      'room ban',
     );
     res.status(204).end();
   });
@@ -82,14 +99,28 @@ export function roomsRouter() {
         kickoff: z.coerce.date(),
       })
       .parse(req.body);
-    const opensAt = new Date(body.kickoff.getTime() - 60 * 60_000);
-    const closesAt = new Date(body.kickoff.getTime() + 4 * 60 * 60_000); // ~2h after typical FT
-    const room = await Room.findOneAndUpdate(
-      { kind: 'fixture', key: body.fixtureId },
-      { $set: { title: body.title, opensAt, closesAt, closed: false, slowModeMs: 5000 } },
-      { upsert: true, new: true },
+    const opensAt = new Date(body.kickoff.getTime() - 60 * 60_000).toISOString();
+    const closesAt = new Date(body.kickoff.getTime() + 4 * 60 * 60_000).toISOString();
+    const row = unwrap(
+      await getSupabase()
+        .from('rooms')
+        .upsert(
+          {
+            kind: 'fixture',
+            key: body.fixtureId,
+            title: body.title,
+            opens_at: opensAt,
+            closes_at: closesAt,
+            closed: false,
+            slow_mode_ms: 5000,
+          },
+          { onConflict: 'kind,key' },
+        )
+        .select('*')
+        .single(),
+      'admin fixture room',
     );
-    res.json(room);
+    res.json(mapRoom(row as Record<string, unknown>));
   });
 
   return r;

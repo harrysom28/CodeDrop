@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fixtureKey } from '../fixtureKey.js';
 import type { Leg, Slip } from '../types.js';
 import { CodeNotFoundError, ResolverUnavailableError, type CodeResolver, type FetchLike } from './types.js';
 
@@ -44,7 +45,7 @@ export function parseSportyBetShare(code: string, body: unknown): Slip {
     const market = e.markets[0]!;
     const outcome = market.outcomes[0]!;
     return {
-      eventId: `sporty:${e.eventId}`,
+      eventId: fixtureKey(e.homeTeamName, e.awayTeamName, new Date(e.estimateStartTime)),
       homeTeam: e.homeTeamName,
       awayTeam: e.awayTeamName,
       league: e.sport?.category?.tournament?.name,
@@ -60,6 +61,7 @@ export function parseSportyBetShare(code: string, body: unknown): Slip {
 export function sportyBetResolver(fetchFn: FetchLike, urlTemplate = DEFAULT_SPORTYBET_SHARE_URL): CodeResolver {
   return {
     bookie: 'sportybet',
+    source: 'direct',
     async resolve(code) {
       const url = urlTemplate.replace('{code}', encodeURIComponent(code));
       const res = await fetchFn(url, { headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0' } });

@@ -2,7 +2,7 @@ import { slipKey } from '../core/commit.js';
 import { extractCodes } from '../core/extractCodes.js';
 import { lockedBeforeKickoff, totalOdds } from '../core/settlement.js';
 import type { Slip } from '../core/types.js';
-import { ResolverUnavailableError } from '../core/bookies/types.js';
+import { ResolverUnavailableError, SlipUnreadableError } from '../core/bookies/types.js';
 
 /**
  * Turns a public post (Telegram channel, X) into "Spotted" slips for the feed.
@@ -10,7 +10,8 @@ import { ResolverUnavailableError } from '../core/bookies/types.js';
  * Rules:
  * - every code is resolved through the bookie registry (cached + rate-limited)
  * - a code only counts if it was posted BEFORE the first leg kicks off
- * - identical slips posted in many channels merge into one, credited to whoever posted first;
+ * - identical slips posted in many channels merge into one, credited to whoever posted first
+ *   (by post time, worked out in the database, since codes can be decoded out of order);
  *   every channel that posted it before kickoff still gets it on its private record
  */
 
@@ -54,66 +55,63 @@ export interface Resolver {
   resolve(code: string, bookie: Slip['bookie'] | 'unknown'): Promise<Slip | null>;
 }
 
-export type IngestOutcome =
-  | { code: string; status: 'new' | 'duplicate'; slipKey: string }
-  | { code: string; status: 'late' | 'not_found' | 'resolver_down'; detail?: string };
+export type DecodeOutcome =
+  | { status: 'new' | 'duplicate'; detail?: undefined }
+  /** `withdrawn`: edited out of the post before the games started. */
+  | { status: 'late' | 'not_found' | 'withdrawn'; detail?: undefined }
+  /** `unreadable`: the bookie answered but we can't track the slip, so asking again won't help. */
+  | { status: 'unreadable' | 'resolver_down'; detail: string };
 
-export async function ingestPost(
-  post: IncomingPost,
+/** One code seen in one post, ready to be saved and decoded. */
+export interface FoundCode extends Omit<IncomingPost, 'text'> {
+  code: string;
+  bookie: Slip['bookie'] | 'unknown';
+  /** When the channel edited the code out of its post, if it did. */
+  withdrawnAt?: Date;
+}
+
+export function foundCodes(post: IncomingPost): FoundCode[] {
+  const { text, ...where } = post;
+  return extractCodes(text, post.channel).map(({ code, bookie }) => ({ ...where, code, bookie }));
+}
+
+/** Decodes one saved code and adds it to the Spotted slips. Safe to repeat. */
+export async function decodeFound(
+  found: FoundCode,
   deps: { resolver: Resolver; store: SpottedStore },
-): Promise<IngestOutcome[]> {
-  const out: IngestOutcome[] = [];
-
-  for (const { code, bookie } of extractCodes(post.text)) {
-    let slip: Slip | null;
-    try {
-      slip = await deps.resolver.resolve(code, bookie);
-    } catch (err) {
-      if (err instanceof ResolverUnavailableError) {
-        out.push({ code, status: 'resolver_down', detail: err.message });
-        continue;
-      }
-      throw err;
-    }
-    if (!slip || slip.legs.length === 0) {
-      out.push({ code, status: 'not_found' });
-      continue;
-    }
-    if (!lockedBeforeKickoff(post.postedAt, slip.legs)) {
-      out.push({ code, status: 'late' });
-      continue;
-    }
-
-    const key = slipKey(slip.legs);
-    const sighting: Sighting = {
-      source: post.source,
-      channel: post.channel,
-      messageId: post.messageId,
-      url: post.url,
-      postedAt: post.postedAt,
-      bookie: slip.bookie,
-      code,
-    };
-
-    const existing = await deps.store.findBySlipKey(key);
-    if (existing) {
-      const alreadyFromChannel = existing.sightings.some((s) => s.channel === post.channel);
-      if (!alreadyFromChannel) await deps.store.addSighting(key, sighting);
-      out.push({ code, status: 'duplicate', slipKey: key });
-      continue;
-    }
-
-    await deps.store.create({
-      slipKey: key,
-      slip,
-      totalOdds: totalOdds(slip.legs),
-      firstKickoff: new Date(Math.min(...slip.legs.map((l) => l.kickoff.getTime()))),
-      firstSighting: sighting,
-      sightings: [sighting],
-    });
-    out.push({ code, status: 'new', slipKey: key });
+): Promise<DecodeOutcome> {
+  let slip: Slip | null;
+  try {
+    slip = await deps.resolver.resolve(found.code, found.bookie);
+  } catch (err) {
+    if (err instanceof SlipUnreadableError) return { status: 'unreadable', detail: err.message };
+    if (err instanceof ResolverUnavailableError) return { status: 'resolver_down', detail: err.message };
+    throw err;
   }
-  return out;
+  if (!slip || slip.legs.length === 0) return { status: 'not_found' };
+  if (!lockedBeforeKickoff(found.postedAt, slip.legs)) return { status: 'late' };
+  if (found.withdrawnAt && lockedBeforeKickoff(found.withdrawnAt, slip.legs)) return { status: 'withdrawn' };
+
+  const key = slipKey(slip.legs);
+  const { withdrawnAt: _withdrawnAt, ...seen } = found;
+  const sighting: Sighting = { ...seen, bookie: slip.bookie };
+
+  const existing = await deps.store.findBySlipKey(key);
+  if (existing) {
+    const alreadyFromChannel = existing.sightings.some((s) => s.channel === found.channel);
+    if (!alreadyFromChannel) await deps.store.addSighting(key, sighting);
+    return { status: 'duplicate' };
+  }
+
+  await deps.store.create({
+    slipKey: key,
+    slip,
+    totalOdds: totalOdds(slip.legs),
+    firstKickoff: new Date(Math.min(...slip.legs.map((l) => l.kickoff.getTime()))),
+    firstSighting: sighting,
+    sightings: [sighting],
+  });
+  return { status: 'new' };
 }
 
 /** In-memory store, used by tests and local dry runs. */

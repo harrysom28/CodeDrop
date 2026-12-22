@@ -10,4 +10,7 @@ npx expo start
 
 Point `EXPO_PUBLIC_API_URL` at the machine running `server` (`npm run dev`). Physical devices cannot use `127.0.0.1` — use your LAN IP.
 
-Firebase phone auth: add `@react-native-firebase/app` + `auth` and run `eas build --profile development`. Until then, `POST /dev/login` issues an `x-user-id` session.
+Sign-in follows `EXPO_PUBLIC_AUTH_MODE`, which must match the server's `AUTH_MODE`:
+
+- `dev`: any email signs in through `POST /dev/login`, no code.
+- `supabase`: a one-time code by email. Set `EXPO_PUBLIC_AUTH_PROVIDERS=google` (or `google,apple`) to add those buttons once they're enabled in Supabase. See `../supabase/README.md`.

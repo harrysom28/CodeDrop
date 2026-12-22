@@ -1,5 +1,6 @@
 import { Body, Button, FooterNote, Screen, Title } from '@/components/ui';
 import { LEAGUES, MAX_FAVOURITE_CLUBS, POPULAR_CLUBS } from '@/lib/clubs';
+import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import { router, Stack } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -36,6 +37,7 @@ function Chip({
 
 export default function AgeScreen() {
   const [over18, setOver18] = useState(false);
+  const setOver18Ticked = useSession((s) => s.setOver18Ticked);
   const [clubs, setClubs] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({ epl: true, npfl: true });
@@ -49,6 +51,7 @@ export default function AgeScreen() {
   }
 
   function goNext(selected: string[]) {
+    setOver18Ticked(over18);
     router.push({ pathname: '/(onboarding)/bookie', params: { clubs: selected.join(',') } });
   }
 

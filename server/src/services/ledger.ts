@@ -1,10 +1,9 @@
-import { Types } from 'mongoose';
-import { LedgerEntry } from '../models/wallet.js';
 import { HttpError } from '../errors.js';
+import { getSupabase, unwrap } from '../supabase.js';
 
 /**
- * Double-entry ledger. Balances are always derived from sum(credit - debit).
- * Never store a mutable wallet balance without a matching ledger row.
+ * Double-entry ledger backed by atomic Postgres RPCs in Supabase.
+ * Balances are always derived from sum(credit - debit).
  */
 
 export type Account =
@@ -16,11 +15,11 @@ export type Account =
   | 'platform:clearing';
 
 export async function balanceOf(account: Account): Promise<number> {
-  const rows = await LedgerEntry.aggregate<{ bal: number }>([
-    { $match: { account } },
-    { $group: { _id: null, bal: { $sum: { $subtract: ['$credit', '$debit'] } } } },
-  ]);
-  return rows[0]?.bal ?? 0;
+  const data = unwrap(
+    await getSupabase().rpc('ledger_balance', { p_account: account }),
+    'ledger_balance',
+  );
+  return Number(data ?? 0);
 }
 
 export async function postEntry(input: {
@@ -35,21 +34,37 @@ export async function postEntry(input: {
   const credit = input.credit ?? 0;
   if (debit < 0 || credit < 0) throw new HttpError(400, 'Amounts must be non-negative');
   if (debit === 0 && credit === 0) throw new HttpError(400, 'Empty entry');
+
+  const sb = getSupabase();
   if (input.idempotencyKey) {
-    const existing = await LedgerEntry.findOne({ idempotencyKey: input.idempotencyKey, account: input.account });
+    const existing = unwrap(
+      await sb.from('ledger_entries').select('*').eq('idempotency_key', input.idempotencyKey).maybeSingle(),
+      'ledger_entries idempotency lookup',
+    );
     if (existing) return existing;
   }
-  return LedgerEntry.create({
-    account: input.account,
-    debit,
-    credit,
-    ref: input.ref,
-    memo: input.memo,
-    idempotencyKey: input.idempotencyKey,
-  });
+
+  return unwrap(
+    await sb
+      .from('ledger_entries')
+      .insert({
+        account: input.account,
+        debit,
+        credit,
+        ref: input.ref,
+        memo: input.memo ?? null,
+        idempotency_key: input.idempotencyKey ?? null,
+      })
+      .select('*')
+      .single(),
+    'ledger_entries insert',
+  );
 }
 
-/** Move amount from one account to another as a balanced pair. */
+/**
+ * Move amount from one account to another as a single atomic Postgres transaction
+ * protected by an advisory lock on the source account.
+ */
 export async function transfer(input: {
   from: Account;
   to: Account;
@@ -60,33 +75,30 @@ export async function transfer(input: {
   allowOverdraft?: boolean;
 }) {
   if (input.amount <= 0) throw new HttpError(400, 'Amount must be positive');
-  if (!input.allowOverdraft) {
-    const bal = await balanceOf(input.from);
-    if (bal < input.amount) throw new HttpError(402, 'Insufficient balance');
+
+  const { error } = await getSupabase().rpc('ledger_transfer', {
+    p_from: input.from,
+    p_to: input.to,
+    p_amount: input.amount,
+    p_ref: input.ref,
+    p_memo: input.memo ?? null,
+    p_idempotency_key: input.idempotencyKey ?? null,
+    p_allow_overdraft: Boolean(input.allowOverdraft),
+  });
+  if (error) {
+    if (error.message.includes('Insufficient balance') || error.code === 'P0002') {
+      throw new HttpError(402, 'Insufficient balance');
+    }
+    throw new Error(`ledger_transfer: ${error.message}`);
   }
-  const key = input.idempotencyKey;
-  await postEntry({
-    account: input.from,
-    debit: input.amount,
-    ref: input.ref,
-    memo: input.memo,
-    idempotencyKey: key ? `${key}:from` : undefined,
-  });
-  await postEntry({
-    account: input.to,
-    credit: input.amount,
-    ref: input.ref,
-    memo: input.memo,
-    idempotencyKey: key ? `${key}:to` : undefined,
-  });
 }
 
-export function userAccount(userId: Types.ObjectId | string): Account {
+export function userAccount(userId: string): Account {
   return `user:${userId}`;
 }
-export function tipsterAccount(userId: Types.ObjectId | string): Account {
+export function tipsterAccount(userId: string): Account {
   return `tipster:${userId}`;
 }
-export function escrowAccount(subId: Types.ObjectId | string): Account {
+export function escrowAccount(subId: string): Account {
   return `escrow:${subId}`;
 }

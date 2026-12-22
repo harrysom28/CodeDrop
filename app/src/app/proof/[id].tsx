@@ -20,9 +20,9 @@ export default function Proof() {
         <Body muted>Hash</Body>
         <Mono style={{ fontSize: 12 }}>{q.data?.commitHash}</Mono>
         <Body muted style={{ marginTop: 8 }}>Root</Body>
-        <Mono style={{ fontSize: 12 }}>{q.data?.merkleRoot ?? 'Not anchored yet'}</Mono>
+        <Mono style={{ fontSize: 12 }}>{q.data?.merkleRoot ?? 'Not batched yet'}</Mono>
         <Body muted style={{ marginTop: 8 }}>Tx</Body>
-        <Mono style={{ fontSize: 12 }}>{q.data?.anchorTx ?? '—'}</Mono>
+        <Mono style={{ fontSize: 12 }}>{q.data?.anchorTx ?? 'Not on a blockchain yet'}</Mono>
       </Card>
     </Screen>
   );
