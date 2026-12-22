@@ -1,7 +1,7 @@
+import { PlayGate } from '@/components/PlayGate';
 import { TabIcon } from '@/components/TabIcons';
-import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
-import { Redirect, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import { Text } from 'react-native';
 
 function Label({ name, focused }: { name: string; focused: boolean }) {
@@ -13,11 +13,9 @@ function Label({ name, focused }: { name: string; focused: boolean }) {
 }
 
 export default function TabsLayout() {
-  const signedIn = useSession((s) => Boolean(s.userId));
-  if (!signedIn) return <Redirect href="/(onboarding)/email" />;
-
   return (
     <Tabs
+      screenLayout={({ children, route }) => (route.name === 'me' ? <>{children}</> : <PlayGate>{children}</PlayGate>)}
       screenOptions={{
         headerStyle: { backgroundColor: theme.bg },
         headerTintColor: theme.text,

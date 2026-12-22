@@ -9,8 +9,11 @@ interface SessionState {
   user: ApiUser | null;
   lowData: boolean;
   hydrated: boolean;
+  /** The 18+ box was ticked in this sign-up. Kept in memory so a link can't supply it. */
+  over18Ticked: boolean;
   setSession: (s: { userId?: string | null; user?: ApiUser | null }) => void;
   setLowData: (v: boolean) => void;
+  setOver18Ticked: (v: boolean) => void;
   signOut: () => void;
 }
 
@@ -21,9 +24,11 @@ export const useSession = create<SessionState>()(
       user: null,
       lowData: false,
       hydrated: false,
+      over18Ticked: false,
       setSession: (s) => set((prev) => ({ ...prev, ...s })),
       setLowData: (lowData) => set({ lowData }),
-      signOut: () => set({ userId: null, user: null }),
+      setOver18Ticked: (over18Ticked) => set({ over18Ticked }),
+      signOut: () => set({ userId: null, user: null, over18Ticked: false }),
     }),
     {
       name: 'codedrop-session',

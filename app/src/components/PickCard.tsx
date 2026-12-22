@@ -1,8 +1,12 @@
 import { Badge, badgeFromVerification } from '@/components/Badge';
 import { QualityLine, type Quality } from '@/components/Quality';
 import { Body, Button, Card, Mono } from '@/components/ui';
+import { apiPost } from '@/lib/api';
+import { copyCode, openBookie } from '@/lib/copy';
 import { theme } from '@/theme';
+import { BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, Share, Text, View } from 'react-native';
 
 export function PickCard({
@@ -80,12 +84,31 @@ export function SpottedCard({ item, lowData }: { item: Record<string, unknown>; 
   const sighting = (item.firstSighting ?? {}) as { channel?: string; url?: string; code?: string; bookie?: string };
   const slip = (item.slip ?? {}) as {
     code?: string;
+    bookie?: string;
     legs?: Array<{ homeTeam?: string; awayTeam?: string; selection?: string; odds?: number }>;
   };
   const legs = Array.isArray(slip.legs) ? slip.legs : [];
   const odds = Number(item.totalOdds ?? 0);
   const others = Number(item.alsoPostedBy ?? 0);
   const kickoff = item.firstKickoff ? new Date(String(item.firstKickoff)) : null;
+  const started = kickoff ? kickoff.getTime() <= Date.now() : false;
+  const code = String(slip.code ?? sighting.code ?? '');
+  const bookie = String(slip.bookie ?? sighting.bookie ?? '');
+  const id = String(item._id ?? item.id ?? '');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function copy() {
+    setError(null);
+    try {
+      const out = await apiPost<{ code: string; bookie: string }>(`/spotted/${id}/copy`);
+      await copyCode(out.code, { id, kind: 'spotted', bookie: out.bookie });
+      setCopied(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   return (
     <Card dashed style={{ marginBottom: theme.space[3] }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -131,18 +154,24 @@ export function SpottedCard({ item, lowData }: { item: Record<string, unknown>; 
         <View style={{ flex: 1 }}>
           {kickoff ? <Body muted>{countdown(kickoff)}</Body> : null}
         </View>
-        {String(slip.code ?? sighting.code ?? '') ? (
-          <Button
-            label="Share code"
-            variant="outline"
-            onPress={() => {
-              const code = String(slip.code ?? sighting.code ?? '');
-              const bookie = String(sighting.bookie ?? '');
-              void Share.share({ message: bookie ? `${bookie.toUpperCase()} code: ${code}` : code });
-            }}
-          />
+        {code ? (
+          <>
+            <Button
+              label="Share"
+              variant="outline"
+              accessibilityLabel="Share code"
+              onPress={() => void Share.share({ message: `${bookie ? `${bookie.toUpperCase()} code: ` : ''}${code}` })}
+            />
+            {copied ? (
+              <Button label={`Open ${BOOKIE_LABELS[bookie as Bookie] ?? 'bookie'}`} onPress={() => void openBookie(bookie, code)} />
+            ) : (
+              <Button label="Copy" accessibilityLabel="Copy code" disabled={started} onPress={() => void copy()} />
+            )}
+          </>
         ) : null}
       </View>
+      {copied ? <Body style={{ color: theme.accent, marginTop: 8 }}>Code copied.</Body> : null}
+      {error ? <Body style={{ color: theme.loss, marginTop: 8 }}>{error}</Body> : null}
     </Card>
   );
 }

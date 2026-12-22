@@ -2,22 +2,25 @@ import { Badge, badgeFromVerification } from '@/components/Badge';
 import { Body, Button, Card, ErrorState, Loading, Mono, Screen, Title } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
 import { track } from '@/lib/analytics';
+import { copyCode, openBookie } from '@/lib/copy';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import { BOOKIES, BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, Share, Text, View } from 'react-native';
 
 export default function SlipDetail() {
   const { id, copy } = useLocalSearchParams<{ id: string; copy?: string }>();
+  const qc = useQueryClient();
   const user = useSession((s) => s.user);
   const unit = user?.unitNaira ?? 1000;
   const [sheet, setSheet] = useState(copy === '1');
   const [copyBookie, setCopyBookie] = useState<Bookie>((user?.mainBookie as Bookie | undefined) ?? 'sportybet');
   const [copyError, setCopyError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const q = useQuery({
     queryKey: ['pick', id],
@@ -104,14 +107,15 @@ export default function SlipDetail() {
           />
         </View>
       </ScrollView>
-      <Modal visible={sheet} transparent animationType="slide">
+      <Modal visible={sheet && !closed && !locked} transparent animationType="slide">
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#0008' }}>
           <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16 }}>
             <Title style={{ fontSize: 18 }}>Copy this slip</Title>
             <View style={{ backgroundColor: theme.warnSurface, borderRadius: 12, padding: 12, marginTop: 12 }}>
               <Body style={{ color: theme.warn }}>Odds can move. You're copying the current bookie price, not a guarantee.</Body>
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 12 }}>
+            {/* A code only works on the bookie it came from, so there's no choice to make. */}
+            {code ? null : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 12 }}>
               {BOOKIES.map((b) => {
                 const active = copyBookie === b;
                 return (
@@ -134,20 +138,39 @@ export default function SlipDetail() {
                   </Pressable>
                 );
               })}
-            </ScrollView>
+            </ScrollView>}
+            {code ? (
+              <View style={{ marginTop: 12 }}>
+                <Body muted>{BOOKIE_LABELS[copyBookie]} code</Body>
+                <Mono style={{ fontSize: 20 }}>{code}</Mono>
+              </View>
+            ) : (
+              <Body style={{ marginTop: 12 }}>This pick has no booking code. Track it, then add the games yourself.</Body>
+            )}
             <Mono style={{ marginTop: 12 }}>Suggested stake ₦{unit.toLocaleString('en-NG')} (1u)</Mono>
             {copyError ? <Body style={{ color: theme.loss, marginTop: 8 }}>{copyError}</Body> : null}
             <View style={{ marginTop: 16, gap: 8 }}>
+              {copied && code ? (
+                <>
+                  <Body style={{ color: theme.accent }}>Code copied and bet tracked.</Body>
+                  <Button label={`Open ${BOOKIE_LABELS[copyBookie]}`} onPress={() => void openBookie(copyBookie, code)} />
+                </>
+              ) : (
               <Button
-                label={copying ? 'Saving…' : 'Copy & track'}
+                label={copying ? 'Saving…' : code ? 'Copy & track' : 'Track'}
                 disabled={copying}
                 onPress={async () => {
                   setCopying(true);
                   setCopyError(null);
                   try {
-                    await apiPost(`/picks/${id}/copy`, { bookie: copyBookie, stakeNaira: unit });
-                    track('copy_completed', { id });
-                    setSheet(false);
+                    const out = await apiPost<{ code: string | null }>(`/picks/${id}/copy`, { bookie: copyBookie, stakeNaira: unit });
+                    void qc.invalidateQueries({ queryKey: ['bets'] });
+                    if (out.code) {
+                      await copyCode(out.code, { id, kind: 'pick', bookie: copyBookie });
+                      setCopied(true);
+                    } else {
+                      setSheet(false);
+                    }
                   } catch (e) {
                     setCopyError((e as Error).message);
                   } finally {
@@ -155,7 +178,15 @@ export default function SlipDetail() {
                   }
                 }}
               />
-              <Button label="Close" variant="outline" onPress={() => setSheet(false)} />
+              )}
+              <Button
+                label="Close"
+                variant="outline"
+                onPress={() => {
+                  setSheet(false);
+                  setCopied(false);
+                }}
+              />
             </View>
           </View>
         </View>

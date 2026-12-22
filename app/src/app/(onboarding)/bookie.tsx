@@ -4,7 +4,7 @@ import { track } from '@/lib/analytics';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import { BOOKIES, BOOKIE_LABELS, type ApiUser, type Bookie } from '@codedrop/shared';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
@@ -16,6 +16,8 @@ export default function BookieScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const setSession = useSession((s) => s.setSession);
+  const over18 = useSession((s) => s.over18Ticked);
+  const done = useSession((s) => Boolean(s.user?.over18Confirmed));
 
   function toggle(b: Bookie) {
     setBookies((prev) => {
@@ -30,7 +32,7 @@ export default function BookieScreen() {
     try {
       const favouriteClubs = (clubs ?? '').split(',').filter(Boolean);
       const user = await apiPost<ApiUser>('/me/onboarding', {
-        over18Confirmed: true,
+        over18Confirmed: over18,
         favouriteClubs,
         favouriteBookies: bookies,
         mainBookie: bookies[0],
@@ -45,6 +47,8 @@ export default function BookieScreen() {
       setBusy(false);
     }
   }
+
+  if (!over18 && !done) return <Redirect href="/(onboarding)/age" />;
 
   return (
     <Screen>

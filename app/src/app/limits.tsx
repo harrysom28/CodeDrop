@@ -1,9 +1,10 @@
 import { Body, Button, Screen, Title } from '@/components/ui';
 import { apiGet, apiPost } from '@/lib/api';
+import { PlayLimits } from '@/components/PlayLimits';
 import { theme } from '@/theme';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { ScrollView, TextInput, View } from 'react-native';
 
 export default function Limits() {
   const [limit, setLimit] = useState('50000');
@@ -22,7 +23,8 @@ export default function Limits() {
   }, [q.data?.weeklyLimitNaira]);
 
   return (
-    <Screen>
+    <Screen style={{ paddingHorizontal: 0 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: theme.gutter, paddingBottom: 40 }}>
       <Title style={{ fontSize: 22 }}>Limits & take a break</Title>
       <Body style={{ marginTop: 8 }}>
         Weekly wallet spend (subscriptions only — never bet stakes). Raising a limit takes 24 hours. Lowering is instant.
@@ -66,11 +68,10 @@ export default function Limits() {
           }}
         />
       </View>
-      <Body muted style={{ marginTop: 24 }}>
-        Take a break pauses the feed and alerts on this device. Contact support if you need a longer cooldown.
-      </Body>
       {error ? <Body style={{ color: theme.loss, marginTop: 12 }}>{error}</Body> : null}
       {msg ? <Body style={{ color: theme.accent, marginTop: 12 }}>{msg}</Body> : null}
+      <PlayLimits />
+    </ScrollView>
     </Screen>
   );
 }
