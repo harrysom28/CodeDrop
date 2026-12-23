@@ -299,3 +299,89 @@ test('only admins see what people play on', async () => {
   const [row] = await sql<{ out: any }>('select points_insights(30) as out');
   assert.deepEqual([row!.out.players, row!.out.houseBets, row!.out.markets, row!.out.leagues], [1, 1, { '1X2': 1 }, { 'Premier League': 1 }]);
 });
+
+test('a challenge for one person is seen, taken or declined only by them', async () => {
+  const api = fakeApi();
+  await refreshMatches(api.feed);
+  const [ada, obi, kachi] = await Promise.all(['ada', 'obi', 'kachi'].map(async (handle) => (await createUser({ handle })).id));
+  const [room] = await sql(`insert into rooms (kind, key, title, slow_mode_ms) values ('club', 'x', 'X', 0) returning id`);
+  await withServer(async (call) => {
+    const said = (await call('POST', `/rooms/${room!.id}/messages`, obi, { text: 'Arsenal are finished' })).body.id;
+    const make = async (as = ada) => call('POST', '/challenges', as, { fixtureId: await idOf(1), ...HOME, stake: 100, toMessageId: said });
+    assert.equal((await make(obi)).status, 400, 'not yourself');
+    const first = (await make()).body.id;
+
+    const [told] = await sql(`select title, data from notifications where user_id = $1`, [obi]);
+    assert.deepEqual([told!.title, told!.data], ['@ada challenged you', { challengeId: first }]);
+    const list = async (as?: string) => (await call('GET', '/challenges', as)).body.items;
+    assert.deepEqual([(await list(obi))[0].forMe, (await list(ada))[0].invited], [true, 'obi']);
+    assert.deepEqual([await list(kachi), await list()], [[], []]);
+    for (const as of [kachi, undefined]) assert.equal((await call('GET', `/challenges/${first}`, as)).status, 404);
+    assert.equal((await call('POST', `/challenges/${first}/accept`, kachi)).body.code, 'not_invited');
+    assert.equal((await call('POST', `/challenges/${first}/cancel`, kachi)).status, 409);
+    assert.equal((await call('POST', `/rooms/${room!.id}/messages`, ada, { challengeId: first })).status, 409, 'private ones are not posted');
+
+    assert.equal((await call('POST', `/challenges/${first}/cancel`, obi)).status, 200);
+    assert.equal(await balance(ada), 1000);
+    assert.equal((await sql(`select 1 from notifications where user_id = $1 and title = 'Challenge declined'`, [ada])).length, 1);
+
+    const second = (await make()).body.id;
+    const taken = (await call('POST', `/challenges/${second}/accept`, obi)).body;
+    assert.deepEqual([taken.status, taken.creatorId], ['accepted', undefined], 'account ids stay private');
+
+    const made = await Promise.all([make(), make(), make(), make()]);
+    assert.deepEqual(made.map((m) => m.status).sort(), [201, 201, 201, 409], 'three waiting at most');
+    assert.equal(await balance(ada), 600, 'the refused one cost nothing');
+    await call('POST', `/rooms/messages/${(await call('POST', `/rooms/${room!.id}/messages`, ada, { text: 'answer me' })).body.id}/block`, obi);
+    assert.equal(await balance(ada), 900, 'blocking the sender gives the points back');
+    assert.equal((await make()).body.code, 'not_available');
+  });
+});
+
+test('challenge invitations stay quiet during a break, and are returned when the person leaves', async () => {
+  const api = fakeApi();
+  await refreshMatches(api.feed);
+  const [ada, obi] = [(await createUser({ handle: 'ada' })).id, (await createUser({ handle: 'obi' })).id];
+  const [room] = await sql(`insert into rooms (kind, key, title) values ('club', 'x', 'X') returning id`);
+  const [said] = await sql(`insert into room_messages (room_id, user_id, author_label, text) values ($1, $2, '@obi', 'hi') returning id`, [room!.id, obi]);
+  await sql(`update users set break_until = now() + interval '1 day' where id = $1`, [obi]);
+  const body = { fixtureId: await idOf(1), ...HOME, stake: 100, toMessageId: said!.id };
+  await withServer(async (call) => {
+    assert.equal((await call('POST', '/challenges', (await createUser()).id, body)).body.code, 'name_required');
+    assert.equal((await call('POST', '/challenges', ada, body)).status, 201);
+    assert.equal((await sql('select 1 from notifications')).length, 0);
+    await sql(`update users set deleted_at = now() where id = $1`, [obi]);
+    assert.equal(await balance(ada), 1000);
+  });
+});
+
+test('an open challenge can be posted once in its match chat, and the card follows what happens to it', async () => {
+  const api = fakeApi();
+  await refreshMatches(api.feed);
+  const [ada, obi] = [(await createUser({ handle: 'ada' })).id, (await createUser({ handle: 'obi' })).id];
+  await withServer(async (call) => {
+    const chat = (await call('POST', `/matches/${await idOf(1)}/room`, ada)).body.id;
+    const other = (await call('POST', `/matches/${await idOf(2)}/room`, ada)).body.id;
+    await sql('update rooms set slow_mode_ms = 0');
+    const id = (await call('POST', '/challenges', ada, { fixtureId: await idOf(1), ...HOME, stake: 100 })).body.id;
+    const post = (as: string, room = chat) => call('POST', `/rooms/${room}/messages`, as, { challengeId: id });
+    assert.equal((await post(obi)).status, 403);
+    assert.equal((await post(ada, other)).status, 400);
+    assert.equal((await post(ada)).status, 201);
+    assert.equal((await post(ada)).body.code, 'already_posted');
+
+    const card = async (as: string) => (await call('GET', `/rooms/${chat}/messages`, as)).body.items[0].challenge;
+    const seen = await card(obi);
+    assert.deepEqual([seen.id, seen.creator, seen.mine, seen.status], [id, 'ada', false, 'open']);
+    await call('POST', `/challenges/${id}/accept`, obi);
+    assert.deepEqual([(await card(ada)).status, (await card(ada)).opponent], ['accepted', 'obi']);
+    assert.equal((await post(ada)).status, 409, 'too late to post');
+    await playGames();
+    api.finish(0, 2, 0);
+    await settleMatches(api.feed);
+    const kachi = (await createUser({ handle: 'kachi' })).id;
+    const sides = [];
+    for (const as of [ada, obi, kachi]) sides.push([(await card(as)).result, (await card(as)).taken]);
+    assert.deepEqual(sides, [['won', false], ['lost', true], [null, false]], 'someone only looking is on neither side');
+  });
+});

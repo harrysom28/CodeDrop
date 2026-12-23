@@ -48,8 +48,8 @@ export function roomsRouter() {
   r.post('/rooms/:id/messages', requireUser, async (req, res) => {
     const roomId = String(req.params.id);
     const body = z
-      .object({ text: z.string().max(500).optional(), pickId: z.string().optional(), replyToId: z.string().optional() })
-      .refine((v) => v.text || v.pickId, { message: 'Send text or pickId' })
+      .object({ text: z.string().max(500).optional(), pickId: z.string().optional(), challengeId: z.string().optional(), replyToId: z.string().optional() })
+      .refine((v) => v.text || v.pickId || v.challengeId, { message: 'Send text, pickId or challengeId' })
       .parse(req.body);
     const msg = await postMessage({ roomId, userId: req.userId!, ...body });
     res.status(201).json(msg);

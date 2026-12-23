@@ -17,6 +17,7 @@ import {
   pointsInsights,
   pointsStatus,
 } from '../services/points.js';
+import { visibleMessage } from '../services/rooms.js';
 
 const Pick = z.object({ fixtureId: z.string(), market: z.string().max(40), selection: z.string().max(40) });
 const Stake = z.number().int().min(MIN_STAKE).max(MAX_STAKE);
@@ -71,18 +72,22 @@ export function matchesRouter() {
   });
 
   r.get('/challenges/:id', async (req, res) => {
-    res.json(await challengeById(String(req.params.id), req.userId));
+    const { creatorId: _creatorId, ...c } = await challengeById(String(req.params.id), req.userId);
+    res.json(c);
   });
 
   r.post('/challenges', requireUser, async (req, res) => {
-    const body = Pick.extend({ stake: Stake }).parse(req.body);
-    res.status(201).json(await createChallenge(req.userId!, body));
+    // The person is named by one of their chat messages, so the app never handles other members' account ids.
+    const { toMessageId, ...body } = Pick.extend({ stake: Stake, toMessageId: z.string().optional() }).parse(req.body);
+    const invitedId = toMessageId === undefined ? undefined : (await visibleMessage(toMessageId)).user_id;
+    res.status(201).json(await createChallenge(req.userId!, { ...body, invitedId }));
   });
 
   r.post('/challenges/:id/accept', requireUser, async (req, res) => {
     const id = String(req.params.id);
     await acceptChallenge(req.userId!, id);
-    res.json(await challengeById(id, req.userId));
+    const { creatorId: _creatorId, ...c } = await challengeById(id, req.userId);
+    res.json(c);
   });
 
   r.post('/challenges/:id/cancel', requireUser, async (req, res) => {

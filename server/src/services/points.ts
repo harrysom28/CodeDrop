@@ -19,6 +19,9 @@ const REFUSALS: Record<string, [number, string, string]> = {
   P0010: [409, "You don't have enough points for that", 'not_enough_points'],
   P0011: [409, 'That game has already started', 'game_started'],
   P0012: [409, 'Someone else took this challenge, or it was withdrawn', 'challenge_taken'],
+  P0015: [409, "This person isn't taking challenges", 'not_available'],
+  P0016: [409, 'You already have three challenges waiting for them', 'too_many_challenges'],
+  P0017: [403, 'This challenge is for someone else', 'not_invited'],
   P0013: [400, "You can't accept your own challenge", 'own_challenge'],
 };
 
@@ -100,10 +103,14 @@ export function opponentStake(stake: number, chance: number): number {
   return Math.max(1, Math.round((stake * (1 - chance)) / chance));
 }
 
-export async function createChallenge(userId: string, input: WantedPick & { stake: number }) {
+/** Anyone can take it, unless `invitedId` names the one person who can. */
+export async function createChallenge(userId: string, input: WantedPick & { stake: number; invitedId?: string }) {
   const f = await fixtureById(input.fixtureId);
   const option = optionOf(f, input);
   const theirs = opponentStake(input.stake, option.chance);
+  if (input.invitedId === userId) throw new HttpError(400, "You can't challenge yourself");
+  const name = input.invitedId ? await handleOf(userId) : null;
+  if (input.invitedId && !name) throw new HttpError(409, 'Choose a name before you challenge someone', 'name_required');
   if (theirs > MAX_STAKE) throw new HttpError(400, `They would have to put in ${theirs} points. Try a smaller amount.`);
   const id = await call<string>('create_challenge', {
     p_user_id: userId,
@@ -113,8 +120,24 @@ export async function createChallenge(userId: string, input: WantedPick & { stak
     p_label: option.label,
     p_stake: input.stake,
     p_opponent_stake: theirs,
+    p_invited_id: input.invitedId ?? null,
   });
+  if (input.invitedId) {
+    await enqueueNotification({
+      userId: input.invitedId,
+      type: 'challenge',
+      title: `@${name} challenged you`,
+      body: `They say ${option.label} in ${f.homeTeam} vs ${f.awayTeam}. Think they're wrong?`,
+      data: { challengeId: id },
+      invitesBetting: true,
+    }).catch(() => undefined);
+  }
   return { id, stake: input.stake, opponentStake: theirs };
+}
+
+async function handleOf(userId: string): Promise<string | null> {
+  const row = unwrap(await getSupabase().from('users').select('handle').eq('id', userId).maybeSingle(), 'handle');
+  return (row?.handle as string | null) ?? null;
 }
 
 export async function acceptChallenge(userId: string, id: string) {
@@ -129,21 +152,33 @@ export async function acceptChallenge(userId: string, id: string) {
   }).catch(() => undefined);
 }
 
+/** The creator takes it back, or the invited person says no. */
 export async function cancelChallenge(userId: string, id: string) {
   if (!isUuid(id) || !(await call<boolean>('cancel_challenge', { p_id: id, p_user_id: userId }))) {
     throw new HttpError(409, 'Someone has already accepted this challenge', 'challenge_taken');
   }
+  const c = await challengeById(id, userId);
+  if (c.forMe) {
+    await enqueueNotification({
+      userId: c.creatorId,
+      type: 'challenge',
+      title: 'Challenge declined',
+      body: `${c.invited} passed on your challenge. Your points are back.`,
+      data: { challengeId: id },
+    }).catch(() => undefined);
+  }
 }
 
 const CHALLENGE_COLUMNS =
-  '*, fixtures(home_team, away_team, league, kickoff), users!challenges_creator_id_fkey(handle, display_name), opponent:users!challenges_opponent_id_fkey(handle, display_name)';
+  '*, fixtures(home_team, away_team, league, kickoff), users!challenges_creator_id_fkey(handle, display_name), opponent:users!challenges_opponent_id_fkey(handle, display_name), invited:users!challenges_invited_id_fkey(handle, display_name)';
 
 type Person = { handle: string | null; display_name: string | null } | null;
 const nameOf = (p: Person) => p?.handle ?? p?.display_name ?? 'Member';
 
 function mapChallenge(r: Record<string, unknown>, viewer?: string) {
   const f = r.fixtures as { home_team: string; away_team: string; league: string; kickoff: string };
-  const mine = r.creator_id === viewer;
+  const mine = Boolean(viewer) && r.creator_id === viewer;
+  const taken = Boolean(viewer) && r.opponent_id === viewer;
   const status = String(r.status);
   return {
     id: String(r.id),
@@ -154,34 +189,49 @@ function mapChallenge(r: Record<string, unknown>, viewer?: string) {
     kickoff: f.kickoff,
     label: String(r.label),
     creator: nameOf(r.users as Person),
+    /** The one person who can take it, or null when anyone can. */
+    invited: r.invited_id ? nameOf(r.invited as Person) : null,
+    forMe: Boolean(viewer) && r.invited_id === viewer,
     opponent: r.opponent_id ? nameOf(r.opponent as Person) : null,
     creatorStake: Number(r.creator_stake),
     opponentStake: Number(r.opponent_stake),
     mine,
+    /** The viewer is the one who accepted. */
+    taken,
     status,
-    /** From the viewer's side. */
-    result: status === 'won' || status === 'lost' ? ((status === 'won') === mine ? 'won' : 'lost') : null,
+    /** From the viewer's side, so nothing for someone only looking. */
+    result: (mine || taken) && (status === 'won' || status === 'lost') ? ((status === 'won') === mine ? 'won' : 'lost') : null,
     createdAt: String(r.created_at),
   };
 }
 
-/** Challenges anyone can take. Only those on games that haven't started. */
+/** Challenges this person can take, those meant for them first, and their own. Only on games that haven't started. */
 export async function openChallenges(viewer?: string, fixtureId?: string) {
   if (fixtureId !== undefined && !isUuid(fixtureId)) throw new HttpError(404, 'Match not found');
   let q = getSupabase().from('challenges').select(CHALLENGE_COLUMNS).eq('status', 'open');
   if (fixtureId) q = q.eq('fixture_id', fixtureId);
+  q = viewer ? q.or(`invited_id.is.null,invited_id.eq.${viewer},creator_id.eq.${viewer}`) : q.is('invited_id', null);
   const rows = unwrap(await q.order('created_at', { ascending: false }).limit(100), 'open challenges') ?? [];
   return rows
     .map((r) => mapChallenge(r as Record<string, unknown>, viewer))
-    .filter((c) => Date.parse(c.kickoff) > Date.now());
+    .filter((c) => Date.parse(c.kickoff) > Date.now())
+    .sort((a, b) => Number(b.forMe) - Number(a.forMe));
 }
 
+/** For chat cards. Only open-to-anyone challenges are ever posted. */
+export async function challengesByIds(ids: string[], viewer?: string) {
+  if (!ids.length) return [];
+  const rows = unwrap(await getSupabase().from('challenges').select(CHALLENGE_COLUMNS).in('id', ids).is('invited_id', null), 'chat challenges') ?? [];
+  return rows.map((r) => mapChallenge(r as Record<string, unknown>, viewer));
+}
+
+/** A challenge meant for one person is only ever seen by the two of them. */
 export async function challengeById(id: string, viewer?: string) {
   const row = isUuid(id)
     ? unwrap(await getSupabase().from('challenges').select(CHALLENGE_COLUMNS).eq('id', id).maybeSingle(), 'challenge')
     : null;
-  if (!row) throw new HttpError(404, 'Challenge not found');
-  return mapChallenge(row as Record<string, unknown>, viewer);
+  if (!row || (row.invited_id && ![row.creator_id, row.invited_id].includes(viewer))) throw new HttpError(404, 'Challenge not found');
+  return { ...mapChallenge(row as Record<string, unknown>, viewer), creatorId: String(row.creator_id) };
 }
 
 export async function myPlays(userId: string) {

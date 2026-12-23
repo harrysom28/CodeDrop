@@ -4,6 +4,7 @@ import { mapRoom, mapRoomMessage } from '../mappers.js';
 import { getSupabase, isUuid, unwrap } from '../supabase.js';
 import { fixtureById, upcomingFixtures } from './matches.js';
 import { enqueueNotification } from './notifications.js';
+import { challengeById, challengesByIds } from './points.js';
 
 const MATCH_ROOM_CLOSES_MS = 4 * 3600_000;
 
@@ -114,6 +115,14 @@ export async function roomDetail(roomId: string, viewer?: string) {
 export async function roomFeed(roomId: string, viewer?: string) {
   if (!isUuid(roomId)) throw new HttpError(404, 'Room not found');
   const rows = await rpc<Array<Record<string, any>>>('room_feed', { p_room_id: roomId, p_viewer: viewer ?? null });
+  const posted = rows.some((m) => m.kind === 'challenge')
+    ? (unwrap(
+        await getSupabase().from('room_messages').select('id, challenge_id').in('id', rows.filter((m) => m.kind === 'challenge').map((m) => m.id)),
+        'room challenges',
+      ) ?? [])
+    : [];
+  const challenges = await challengesByIds(posted.flatMap((p) => (p.challenge_id ? [String(p.challenge_id)] : [])), viewer);
+  const challengeOf = (id: string) => challenges.find((c) => c.id === posted.find((p) => p.id === id)?.challenge_id) ?? null;
   return rows.reverse().map((m) => ({
     id: m.id,
     _id: m.id,
@@ -125,6 +134,7 @@ export async function roomFeed(roomId: string, viewer?: string) {
     agreed: m.agreed,
     agreeCount: m.agree_count,
     replyTo: m.reply,
+    challenge: challengeOf(m.id),
     slip: m.slip && { ...m.slip, odds: Number(m.slip.odds) },
     createdAt: m.created_at,
   }));
@@ -152,6 +162,7 @@ export async function postMessage(input: {
   userId: string;
   text?: string;
   pickId?: string;
+  challengeId?: string;
   replyToId?: string;
 }) {
   if (!isUuid(input.roomId)) throw new HttpError(404, 'Room not found');
@@ -222,7 +233,8 @@ export async function postMessage(input: {
     return mapRoomMessage(msg as Record<string, unknown>);
   }
 
-  const text = input.text ?? '';
+  const challenge = input.challengeId ? await challengeToPost(input.challengeId, input.userId, room) : null;
+  const text = challenge ? `Challenge: ${challenge.label}` : (input.text ?? '');
 
   const msg = unwrap(
     await sb
@@ -232,7 +244,8 @@ export async function postMessage(input: {
         user_id: input.userId,
         author_label: authorLabel,
         reply_to_id: replyTo?.id ?? null,
-        kind: 'text',
+        kind: challenge ? 'challenge' : 'text',
+        challenge_id: challenge?.id ?? null,
         text: text.trim(),
       })
       .select('*')
@@ -244,13 +257,28 @@ export async function postMessage(input: {
   return mapRoomMessage(msg as Record<string, unknown>);
 }
 
+/** Your own challenge, still open to anyone, posted once in a chat it belongs in. */
+async function challengeToPost(id: string, userId: string, room: { id?: unknown; kind?: unknown; key?: unknown }) {
+  const c = await challengeById(id, userId);
+  if (!c.mine) throw new HttpError(403, 'You can only post your own challenges');
+  if (c.invited) throw new HttpError(409, `This challenge is only for ${c.invited}`);
+  if (c.status !== 'open' || Date.parse(c.kickoff) <= Date.now()) throw new HttpError(409, 'This challenge is no longer open');
+  if (room.kind === 'fixture' && room.key !== c.fixtureId) throw new HttpError(400, 'This chat is about another match');
+  const already = unwrap(
+    await getSupabase().from('room_messages').select('id').eq('room_id', String(room.id)).eq('challenge_id', id).eq('hidden', false).limit(1),
+    'challenge posted check',
+  );
+  if (already?.length) throw new HttpError(409, 'This challenge is already in the chat', 'already_posted');
+  return c;
+}
+
 interface Target {
   id: string;
   user_id: string;
   room_id: string;
 }
 
-async function visibleMessage(id: string): Promise<Target> {
+export async function visibleMessage(id: string): Promise<Target> {
   const row = isUuid(id)
     ? unwrap(await getSupabase().from('room_messages').select('id, user_id, room_id').eq('id', id).eq('hidden', false).maybeSingle(), 'room message')
     : null;
