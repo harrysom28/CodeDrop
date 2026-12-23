@@ -3,6 +3,9 @@ export const STAKES = [50, 100, 250, 500];
 
 export const points = (n: number) => `${n.toLocaleString('en-NG')} pts`;
 
+/** What the other side puts in so both sides are fair: the likelier side risks more. The server decides; this is a preview. */
+export const opponentStake = (stake: number, chance: number) => Math.max(1, Math.round((stake * (1 - chance)) / chance));
+
 /** "About 6 times in 10" or "about 1 time in 8": easier to feel than a percentage. */
 export function chanceInWords(chance: number): string {
   if (chance >= 0.95) return 'more than 9 times in 10';

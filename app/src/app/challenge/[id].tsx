@@ -1,13 +1,15 @@
+import { NameForm } from '@/components/NameForm';
 import { ChallengeCard } from '@/components/ChallengeCard';
 import { Outcome, PointsNote } from '@/components/Points';
-import { Button, ErrorState, Loading, Screen } from '@/components/ui';
+import { Body, Button, ErrorState, Loading, Screen } from '@/components/ui';
 import { track } from '@/lib/analytics';
-import { apiGet, apiPost } from '@/lib/api';
+import { ApiError, apiGet, apiPost } from '@/lib/api';
 import { type Challenge } from '@/lib/matches';
 import { kickoffText, points } from '@/lib/matchText';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
-import { useLocalSearchParams } from 'expo-router';
+import { useSession } from '@/lib/session';
+import { router, useLocalSearchParams } from 'expo-router';
 import { ScrollView, Share, View } from 'react-native';
 
 export default function ChallengeScreen() {
@@ -21,6 +23,21 @@ export default function ChallengeScreen() {
     },
     onSettled: () => {
       for (const key of ['challenge', 'challenges', 'points', 'plays', 'match']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+  const named = useSession((s) => Boolean(s.user?.handle));
+  const post = useMutation({
+    mutationFn: async (fixtureId: string) => {
+      const room = await apiPost<{ id: string }>(`/matches/${fixtureId}/room`);
+      await apiPost(`/rooms/${room.id}/messages`, { challengeId: id }).catch((e: Error) => {
+        // Already there is as good as posted.
+        if (!(e instanceof ApiError) || e.code !== 'already_posted') throw e;
+      });
+      return room.id;
+    },
+    onSuccess: (roomId) => {
+      for (const key of ['rooms', 'room-messages']) void qc.invalidateQueries({ queryKey: [key] });
+      router.push(`/room/${roomId}`);
     },
   });
   if (q.isLoading) return <Loading />;
@@ -41,15 +58,29 @@ export default function ChallengeScreen() {
           <View style={{ marginTop: 16, gap: 10 }}>
             {c.mine ? (
               <>
-                <Button label="Send to a friend" onPress={share} />
+                {c.invited ? null : (
+                  <>
+                    <Button label={post.isPending ? 'Posting' : 'Post in the match chat'} disabled={post.isPending || !named} onPress={() => post.mutate(c.fixtureId)} />
+                    {named ? null : (
+                      <>
+                        <Body>Choose a name to post in chats.</Body>
+                        <NameForm />
+                      </>
+                    )}
+                    <Button label="Send to a friend" variant="outline" onPress={share} />
+                  </>
+                )}
                 <Button label="Withdraw challenge" variant="ghost" disabled={act.isPending} onPress={() => act.mutate('cancel')} />
               </>
             ) : (
-              <Button label={`Take it on for ${points(c.opponentStake)}`} disabled={act.isPending} onPress={() => act.mutate('accept')} />
+              <>
+                <Button label={`Take it on for ${points(c.opponentStake)}`} disabled={act.isPending} onPress={() => act.mutate('accept')} />
+                {c.forMe ? <Button label="No thanks" variant="ghost" disabled={act.isPending} onPress={() => act.mutate('cancel')} /> : null}
+              </>
             )}
           </View>
         ) : null}
-        <Outcome done={act.isSuccess && act.variables === 'accept' ? "You're on. It settles after the game." : null} error={act.error} />
+        <Outcome done={act.isSuccess && act.variables === 'accept' ? "You're on. It settles after the game." : null} error={act.error ?? post.error} />
         <PointsNote />
       </ScrollView>
     </Screen>

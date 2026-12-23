@@ -1,4 +1,5 @@
 import { ChallengeCard } from '@/components/ChallengeCard';
+import { OptionList, optionKey } from '@/components/OptionList';
 import { Outcome, PointsNote, StakePicker } from '@/components/Points';
 import { Teams } from '@/components/SlipLegs';
 import { Body, Button, Card, ErrorState, Loading, Mono, Screen } from '@/components/ui';
@@ -11,7 +12,7 @@ import { theme } from '@/theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 
 type Detail = Match & {
   form: { home?: FormGame[]; away?: FormGame[] };
@@ -65,8 +66,7 @@ export default function MatchScreen() {
   const q = useQuery({ queryKey: ['match', id], queryFn: () => apiGet<Detail>(`/matches/${id}`) });
   const m = q.data;
   const chat = useOpenMatchRoom();
-  const keyOf = (o: { market: string; selection: string }) => `${o.market}|${o.selection}`;
-  const option = m?.options.find((o) => keyOf(o) === (chosen ?? (m.pick ? keyOf(m.pick) : '')));
+  const option = m?.options.find((o) => optionKey(o) === (chosen ?? (m.pick ? optionKey(m.pick) : '')));
 
   const refresh = () => {
     for (const key of ['points', 'plays', 'challenges', 'match']) void qc.invalidateQueries({ queryKey: [key] });
@@ -77,19 +77,9 @@ export default function MatchScreen() {
     onSuccess: () => track('points_bet_placed', { games: 1 }),
     onSettled: refresh,
   });
-  const challenge = useMutation({
-    mutationFn: () => apiPost<{ id: string }>('/challenges', { fixtureId: id, market: option!.market, selection: option!.selection, stake }),
-    onSuccess: (c) => {
-      track('challenge_created');
-      router.push(`/challenge/${c.id}`);
-    },
-    onSettled: refresh,
-  });
-  const busy = bet.isPending || challenge.isPending;
   const change = (fn: () => void) => {
     fn();
     bet.reset();
-    challenge.reset();
   };
 
   if (q.isLoading) return <Loading />;
@@ -126,53 +116,23 @@ export default function MatchScreen() {
         {open && m.options.length ? (
           <>
             <Heading>What do you think?</Heading>
-            <Card style={{ marginTop: 8, padding: 0 }}>
-              <View style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingTop: 10 }}>
-                <View style={{ flex: 1 }} />
-                <Body muted style={{ width: 56, textAlign: 'right', fontSize: 12 }}>Chance</Body>
-                <Body muted style={{ width: 56, textAlign: 'right', fontSize: 12 }}>Odds</Body>
-              </View>
-              {m.options.map((o, i) => {
-                const on = option && keyOf(o) === keyOf(option);
-                return (
-                  <Pressable
-                    key={keyOf(o)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: on }}
-                    onPress={() => change(() => setChosen(keyOf(o)))}
-                    style={{
-                      minHeight: 48,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 12,
-                      paddingHorizontal: 16,
-                      borderTopWidth: i ? 1 : 0,
-                      borderTopColor: theme.border,
-                      backgroundColor: on ? theme.accentSurface : 'transparent',
-                    }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: on ? theme.accent : theme.text, fontFamily: theme.font.uiMed, fontSize: 15 }}>{o.label}</Text>
-                      {m.pick && keyOf(m.pick) === keyOf(o) ? <Body muted style={{ fontSize: 12 }}>Our pick</Body> : null}
-                    </View>
-                    <Mono style={{ width: 56, textAlign: 'right', color: theme.textSecondary }}>{Math.round(o.chance * 100)}%</Mono>
-                    <Mono style={{ width: 56, textAlign: 'right' }}>{o.odds.toFixed(2)}</Mono>
-                  </Pressable>
-                );
-              })}
-            </Card>
+            <OptionList options={m.options} pick={m.pick} value={option && optionKey(option)} onChange={(k) => change(() => setChosen(k))} />
             {option ? (
               <View style={{ marginTop: 12, gap: 10 }}>
                 <StakePicker value={stake} onChange={(n) => change(() => setStake(n))} />
                 <Button
                   label={bet.isPending ? 'Placing' : bet.isSuccess ? 'Placed' : `Play ${stake}, returns ${points(Math.floor(stake * option.odds))}`}
-                  disabled={busy || bet.isSuccess}
+                  disabled={bet.isPending || bet.isSuccess}
                   onPress={() => bet.mutate()}
                 />
-                <Button label={challenge.isPending ? 'Creating' : 'Challenge a member instead'} variant="outline" disabled={busy} onPress={() => challenge.mutate()} />
+                <Button
+                  label="Challenge someone"
+                  variant="outline"
+                  onPress={() => router.push({ pathname: '/challenge/new', params: { fixtureId: id, pick: optionKey(option) } })}
+                />
               </View>
             ) : null}
-            <Outcome done={bet.isSuccess ? "You're on. It settles after the game." : null} error={bet.error ?? challenge.error} />
+            <Outcome done={bet.isSuccess ? "You're on. It settles after the game." : null} error={bet.error} />
           </>
         ) : open ? (
           <Card style={{ marginTop: 16 }}>

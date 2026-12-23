@@ -1,3 +1,4 @@
+import { ChallengeCard } from '@/components/ChallengeCard';
 import { LegRow } from '@/components/SlipLegs';
 import { Body, Mono } from '@/components/ui';
 import type { RoomMessage as Message, RoomSlip } from '@/lib/rooms';
@@ -44,9 +45,19 @@ function SlipInChat({ slip, onLongPress }: { slip: RoomSlip; onLongPress: () => 
 }
 
 /** One chat message. Tapping it opens what you can do with it. */
-export function RoomMessage({ m, first, onPress, onAgree }: { m: Message; first: boolean; onPress: () => void; onAgree: () => void }) {
-  // A slip on its own is already a box, so it gets no bubble around it.
-  const bare = Boolean(m.slip) && !m.text && !m.replyTo;
+export function RoomMessage({ m, first, onPress, onAgree, onAccept }: {
+  m: Message;
+  first: boolean;
+  onPress: () => void;
+  onAgree: () => void;
+  /** Takes on the challenge in this message. */
+  onAccept?: () => void;
+}) {
+  const c = m.challenge;
+  // A challenge says it all on its card, so its text is only for previews.
+  const text = c ? undefined : m.text;
+  // A slip or challenge on its own is already a box, so it gets no bubble around it.
+  const bare = Boolean(m.slip ?? c) && !text && !m.replyTo;
   return (
     <View style={{ alignItems: m.mine ? 'flex-end' : 'flex-start', marginTop: first ? 14 : 3 }}>
       {first ? (
@@ -65,13 +76,15 @@ export function RoomMessage({ m, first, onPress, onAgree }: { m: Message; first:
         </View>
       ) : null}
       <Pressable
+        // A card has its own button, which a screen reader can only reach if the bubble isn't one too.
+        accessible={!m.slip && !c}
         accessibilityRole="button"
         accessibilityHint="Shows what you can do with this message"
         onPress={onPress}
         onLongPress={onPress}
         style={{
           maxWidth: '84%',
-          minWidth: m.slip ? '84%' : undefined,
+          minWidth: m.slip || c ? '84%' : undefined,
           gap: 8,
           paddingHorizontal: bare ? 0 : 12,
           paddingVertical: bare ? 0 : 9,
@@ -93,8 +106,15 @@ export function RoomMessage({ m, first, onPress, onAgree }: { m: Message; first:
             )}
           </View>
         ) : null}
-        {m.text ? <Text style={{ color: theme.text, fontFamily: theme.font.ui, fontSize: 15, lineHeight: 21 }}>{m.text}</Text> : null}
+        {text ? <Text style={{ color: theme.text, fontFamily: theme.font.ui, fontSize: 15, lineHeight: 21 }}>{text}</Text> : null}
         {m.slip ? <SlipInChat slip={m.slip} onLongPress={onPress} /> : null}
+        {c ? (
+          <ChallengeCard
+            c={c}
+            flush
+            action={c.status === 'open' && !c.mine && onAccept && Date.parse(c.kickoff) > Date.now() ? { label: 'Take it on', onPress: onAccept } : undefined}
+          />
+        ) : null}
       </Pressable>
       {m.agreeCount > 0 ? (
         <Pressable

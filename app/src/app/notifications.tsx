@@ -6,10 +6,13 @@ import { router } from 'expo-router';
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { useState } from 'react';
 
+const linkOf = (d?: { roomId?: string; challengeId?: string } | null) =>
+  d?.roomId ? `/room/${d.roomId}` : d?.challengeId ? `/challenge/${d.challengeId}` : null;
+
 export default function Notifications() {
   const q = useQuery({
     queryKey: ['notifications'],
-    queryFn: () => apiGet<{ items: Array<{ _id: string; title: string; body: string; data?: { roomId?: string } | null }> }>('/me/notifications'),
+    queryFn: () => apiGet<{ items: Array<{ _id: string; title: string; body: string; data?: { roomId?: string; challengeId?: string } | null }> }>('/me/notifications'),
   });
   const prefs = useQuery({
     queryKey: ['notif-prefs'],
@@ -41,9 +44,9 @@ export default function Notifications() {
           q.data.items.map((n) => (
             <Pressable
               key={n._id}
-              accessibilityRole={n.data?.roomId ? 'button' : undefined}
-              disabled={!n.data?.roomId}
-              onPress={() => router.push(`/room/${n.data!.roomId}`)}
+              accessibilityRole={linkOf(n.data) ? 'button' : undefined}
+              disabled={!linkOf(n.data)}
+              onPress={() => router.push(linkOf(n.data) as never)}
             >
               <Card style={{ marginBottom: 8 }}>
                 <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi }}>{n.title}</Text>

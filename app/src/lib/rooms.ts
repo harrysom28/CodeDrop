@@ -1,3 +1,4 @@
+import type { Challenge } from './matches';
 import type { SlipLeg } from './slipText';
 
 export interface RoomMatch {
@@ -43,6 +44,7 @@ export interface RoomMessage {
   agreeCount: number;
   replyTo: { author: string; text: string; gone?: undefined } | { gone: true } | null;
   slip: RoomSlip | null;
+  challenge: Challenge | null;
   createdAt: string;
 }
 

@@ -27,7 +27,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 SplashScreen.preventAutoHideAsync();
 
-const PAUSED_SCREENS = new Set(['pick/[id]', 'tipster/[id]', 'post', 'room/[id]', 'leaders', 'match/[id]', 'challenge/[id]']);
+const PAUSED_SCREENS = new Set(['pick/[id]', 'tipster/[id]', 'post', 'room/[id]', 'leaders', 'match/[id]', 'challenge/[id]', 'challenge/new']);
 
 export default function RootLayout() {
   const [client] = useState(() => new QueryClient());
@@ -91,6 +91,7 @@ export default function RootLayout() {
             <Stack.Screen name="settings" options={{ title: 'Settings' }} />
             <Stack.Screen name="leaders" options={{ title: 'Leaders' }} />
             <Stack.Screen name="match/[id]" options={{ title: 'Match' }} />
+            <Stack.Screen name="challenge/new" options={{ title: 'New challenge' }} />
             <Stack.Screen name="challenge/[id]" options={{ title: 'Challenge' }} />
             <Stack.Screen name="plays" options={{ title: 'My plays' }} />
             <Stack.Screen name="room/[id]" options={{ title: 'Chat', headerBackButtonDisplayMode: 'minimal' }} />

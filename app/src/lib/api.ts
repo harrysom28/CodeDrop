@@ -6,6 +6,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code?: string,
   ) {
     super(message);
   }
@@ -33,7 +34,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (res.status === 204) return undefined as T;
   const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
   if (json.code === 'age_unconfirmed') onAgeUnconfirmed();
-  if (!res.ok) throw new ApiError(res.status, json.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, json.error ?? `Request failed (${res.status})`, json.code);
   return json as T;
 }
 

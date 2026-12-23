@@ -15,11 +15,22 @@ const STATUS: Record<Challenge['status'], string> = {
 };
 
 /** One challenge, told from the viewer's side. */
-export function ChallengeCard({ c, action }: { c: Challenge; action?: { label: string; onPress: () => void; disabled?: boolean; outline?: boolean } }) {
-  const involved = c.mine || c.status !== 'open';
+export function ChallengeCard({ c, action, flush }: { c: Challenge; /** No gap above, for use inside a chat message. */ flush?: boolean; action?: { label: string; onPress: () => void; disabled?: boolean; outline?: boolean } }) {
+  const playing = c.mine || c.taken;
   const stake = c.mine ? c.creatorStake : c.opponentStake;
+  const state = playing
+    ? c.status === 'accepted'
+      ? `On, against ${c.mine ? c.opponent : c.creator}`
+      : c.status === 'open' && c.invited
+        ? `Waiting for ${c.invited}`
+        : STATUS[c.status]
+    : c.status === 'won' || c.status === 'lost'
+      ? `${c.status === 'won' ? c.creator : c.opponent} won`
+      : c.status === 'open'
+        ? null
+        : STATUS[c.status];
   return (
-    <Card style={{ marginTop: 10 }}>
+    <Card style={{ marginTop: flush ? 0 : 10 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Teams home={c.homeTeam} away={c.awayTeam} size={22} />
         <View style={{ flex: 1 }}>
@@ -30,6 +41,7 @@ export function ChallengeCard({ c, action }: { c: Challenge; action?: { label: s
             {c.homeTeam} vs {c.awayTeam} · {kickoffText(c.kickoff)}
           </Body>
         </View>
+        {c.forMe && c.status === 'open' ? <Text style={{ color: theme.accent, fontFamily: theme.font.uiSemi }}>For you</Text> : null}
         {c.result ? (
           <Text style={{ color: c.result === 'won' ? theme.accent : theme.loss, fontFamily: theme.font.uiSemi }}>
             {c.result === 'won' ? 'Won' : 'Lost'}
@@ -37,10 +49,16 @@ export function ChallengeCard({ c, action }: { c: Challenge; action?: { label: s
         ) : null}
       </View>
       <Body style={{ marginTop: 10 }}>
-        {c.mine ? 'You put in' : involved ? "You said it won't happen, with" : "Say it won't happen, with"} <Mono>{points(stake)}</Mono>. Winner takes{' '}
-        <Mono>{points(c.creatorStake + c.opponentStake)}</Mono>.
+        {playing || c.status === 'open' ? (
+          <>
+            {c.mine ? 'You put in' : c.taken ? "You said it won't happen, with" : "Say it won't happen, with"} <Mono>{points(stake)}</Mono>.{' '}
+          </>
+        ) : c.opponent ? (
+          `${c.opponent} says it won't happen. `
+        ) : null}
+        Winner takes <Mono>{points(c.creatorStake + c.opponentStake)}</Mono>.
       </Body>
-      {involved && !c.result ? <Body muted style={{ fontSize: 13 }}>{c.status === 'accepted' ? `On, against ${c.mine ? c.opponent : c.creator}` : STATUS[c.status]}</Body> : null}
+      {state && !c.result ? <Body muted style={{ fontSize: 13 }}>{state}</Body> : null}
       {action ? (
         <View style={{ marginTop: 12 }}>
           <Button label={action.label} variant={action.outline ? 'outline' : 'primary'} disabled={action.disabled} onPress={action.onPress} />

@@ -3,8 +3,9 @@ import { RoomMessage } from '@/components/RoomMessage';
 import { Sheet, SheetAction } from '@/components/Sheet';
 import { LegRow, Teams } from '@/components/SlipLegs';
 import { Body, Button, ErrorState, IconButton, Loading, Mono, Screen } from '@/components/ui';
+import { track } from '@/lib/analytics';
 import { ApiError, apiDelete, apiGet, apiPost } from '@/lib/api';
-import { kickoffText } from '@/lib/matchText';
+import { kickoffText, points } from '@/lib/matchText';
 import { startsRun, type RoomDetail, type RoomMessage as Message } from '@/lib/rooms';
 import type { SlipLeg } from '@/lib/slipText';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -56,6 +57,7 @@ export default function Room() {
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [chosen, setChosen] = useState<Message | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<{ text: string; bad?: boolean } | null>(null);
   const [sending, setSending] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -154,6 +156,24 @@ export default function Room() {
     if (!ok) show(m.agreed, m.agreeCount);
   }
 
+  const accept = (m: Message) => {
+    const c = m.challenge!;
+    Alert.alert(`Take on ${c.creator}?`, `You put in ${points(c.opponentStake)} to say this won't happen: ${c.label}. Winner takes ${points(c.creatorStake + c.opponentStake)}.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Take it on',
+        onPress: () =>
+          void act(async () => {
+            await apiPost(`/challenges/${c.id}/accept`);
+            track('challenge_accepted');
+          }, "You're on. It settles after the game.").then(() => {
+            void q.refetch();
+            for (const key of ['points', 'plays', 'challenges', 'match']) void qc.invalidateQueries({ queryKey: [key] });
+          }),
+      },
+    ]);
+  };
+
   const drop = (m: Message) => edit((items) => items.filter((x) => x.id !== m.id));
   const report = async (m: Message) => {
     if (await act(() => apiPost(`/rooms/messages/${m.id}/report`), "Reported. You won't see it again.")) drop(m);
@@ -189,6 +209,19 @@ export default function Room() {
     setTimeout(() => void fn(m), 350);
   };
 
+  /** On this chat's match while it can still be bet on, otherwise any match. */
+  const newChallenge = (m?: Message) => {
+    const match = room.data?.match;
+    router.push({
+      pathname: '/challenge/new',
+      params: {
+        roomId: id,
+        ...(match && Date.parse(match.kickoff) > Date.now() ? { fixtureId: match.id } : {}),
+        ...(m ? { messageId: m.id, to: m.author } : {}),
+      },
+    });
+  };
+
   if (q.isLoading || room.isLoading) return <Loading />;
   const r = room.data;
   if (!r || !q.data) {
@@ -222,6 +255,7 @@ export default function Room() {
                 first={startsRun(item, newestFirst[index + 1])}
                 onPress={() => setChosen(item)}
                 onAgree={() => void agree(item)}
+                onAccept={() => accept(item)}
               />
             )}
           />
@@ -261,7 +295,7 @@ export default function Room() {
                 </View>
               ) : null}
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-                {r.canShareSlips ? <Button label="Slip" accessibilityLabel="Share one of your slips" variant="outline" onPress={() => setSharing(true)} /> : null}
+                <Button label="+" accessibilityLabel="Add a challenge or slip" variant="outline" onPress={() => (r.canShareSlips ? setAdding(true) : newChallenge())} />
                 <TextInput
                   ref={input}
                   accessibilityLabel="Message"
@@ -309,6 +343,7 @@ export default function Room() {
                 })}
               />
             )}
+            {chosen.mine || r.needsName ? null : <SheetAction label={`Challenge ${chosen.author}`} onPress={choose(newChallenge)} />}
             {chosen.text ? <SheetAction label="Copy text" onPress={choose((m) => act(() => Clipboard.setStringAsync(m.text!), 'Copied.'))} /> : null}
             {chosen.mine ? (
               <SheetAction label="Delete" danger onPress={choose(remove)} />
@@ -320,6 +355,23 @@ export default function Room() {
             )}
           </>
         ) : null}
+      </Sheet>
+
+      <Sheet open={adding} onClose={() => setAdding(false)}>
+        <SheetAction
+          label="Create a challenge"
+          onPress={() => {
+            setAdding(false);
+            setTimeout(newChallenge, 350);
+          }}
+        />
+        <SheetAction
+          label="Share one of your slips"
+          onPress={() => {
+            setAdding(false);
+            setTimeout(() => setSharing(true), 350);
+          }}
+        />
       </Sheet>
 
       <Sheet open={sharing} onClose={() => setSharing(false)}>

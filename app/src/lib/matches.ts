@@ -36,9 +36,13 @@ export interface Challenge {
   label: string;
   creator: string;
   opponent: string | null;
+  /** The only person who can take it, or null when anyone can. */
+  invited: string | null;
+  forMe: boolean;
   creatorStake: number;
   opponentStake: number;
   mine: boolean;
+  taken: boolean;
   status: 'open' | 'accepted' | 'won' | 'lost' | 'void' | 'cancelled';
   result: 'won' | 'lost' | null;
 }

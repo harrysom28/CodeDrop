@@ -206,12 +206,13 @@ function Challenges() {
       contentContainerStyle={{ padding: 16 }}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={theme.accent} />}
     >
+      <Button label="Create a challenge" onPress={() => router.push('/challenge/new')} />
       {q.data!.items.length ? (
         q.data!.items.map((c) => (
           <ChallengeCard key={c.id} c={c} action={{ label: c.mine ? 'View' : 'Take it on', outline: c.mine, onPress: () => router.push(`/challenge/${c.id}`) }} />
         ))
       ) : (
-        <Empty title="No open challenges" body="Open a match, choose a result and challenge someone to disagree." />
+        <Empty title="No open challenges" body="Say what will happen in a match and see who disagrees." />
       )}
       <PointsNote />
     </ScrollView>

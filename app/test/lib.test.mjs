@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
-import { chanceInWords, kickoffDay } from '../src/lib/matchText.ts';
+import { chanceInWords, kickoffDay, opponentStake } from '../src/lib/matchText.ts';
 import { pathOf } from '../src/lib/pendingLink.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
 import { ago, startsRun } from '../src/lib/rooms.ts';
@@ -118,6 +118,10 @@ test('chat names show once per run, and again after a gap or another person', ()
   );
   const since = (mins) => ago(new Date(0).toISOString(), mins * 60_000);
   assert.deepEqual([since(-1), since(0), since(59), since(60), since(1439), since(1440)], ['now', 'now', '59m', '1h', '23h', '1d']);
+});
+
+test('the stake preview matches what the server charges', () => {
+  assert.deepEqual([[100, 0.5], [100, 0.8], [100, 0.2], [50, 0.995]].map(([s, c]) => opponentStake(s, c)), [100, 25, 400, 1]);
 });
 
 test('a held link keeps only its in-app path', () => {
