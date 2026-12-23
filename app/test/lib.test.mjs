@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
 import { chanceInWords, kickoffDay } from '../src/lib/matchText.ts';
+import { pathOf } from '../src/lib/pendingLink.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
 import { ago, startsRun } from '../src/lib/rooms.ts';
 import { betText, startsIn } from '../src/lib/slipText.ts';
@@ -117,4 +118,9 @@ test('chat names show once per run, and again after a gap or another person', ()
   );
   const since = (mins) => ago(new Date(0).toISOString(), mins * 60_000);
   assert.deepEqual([since(-1), since(0), since(59), since(60), since(1439), since(1440)], ['now', 'now', '59m', '1h', '23h', '1d']);
+});
+
+test('a held link keeps only its in-app path', () => {
+  const links = ['codedrop://challenge/1', 'exp://127.0.0.1:8081/--/play?x=1', 'exp://127.0.0.1:8081/--', '/match/2', 'play', 'codedrop://'];
+  assert.deepEqual(links.map(pathOf), ['/challenge/1', '/play?x=1', '/', '/match/2', '/play', '/']);
 });

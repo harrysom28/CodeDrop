@@ -1,7 +1,9 @@
 import { PlayGate } from '@/components/PlayGate';
 import { TabIcon } from '@/components/TabIcons';
 import { theme } from '@/theme';
-import { Tabs } from 'expo-router';
+import { takeLink } from '@/lib/pendingLink';
+import { router, Tabs } from 'expo-router';
+import { useEffect } from 'react';
 import { Text } from 'react-native';
 
 function Label({ name, focused }: { name: string; focused: boolean }) {
@@ -13,6 +15,12 @@ function Label({ name, focused }: { name: string; focused: boolean }) {
 }
 
 export default function TabsLayout() {
+  // Someone who tapped a link before signing in goes where it pointed.
+  useEffect(() => {
+    const link = takeLink();
+    if (link) router.push(link as never);
+  }, []);
+
   return (
     <Tabs
       screenLayout={({ children, route }) => (route.name === 'me' ? <>{children}</> : <PlayGate>{children}</PlayGate>)}
