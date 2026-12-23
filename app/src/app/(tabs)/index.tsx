@@ -1,6 +1,6 @@
 import { PickCard, SpottedCard } from '@/components/PickCard';
 import { WinnersStrip } from '@/components/WinnersStrip';
-import { Body, Empty, ErrorState, IconButton, Loading } from '@/components/ui';
+import { Body, Empty, ErrorState, IconButton, Loading, TextTabs } from '@/components/ui';
 import { apiGet } from '@/lib/api';
 import { ApiError } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -8,7 +8,8 @@ import { theme } from '@/theme';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 const TABS = ['all', 'consistent', 'following', 'trending', 'spotted'] as const;
@@ -21,6 +22,7 @@ const TAB_LABELS: Record<(typeof TABS)[number], string> = {
 };
 
 export default function FeedScreen() {
+  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<(typeof TABS)[number]>('all');
   const lowData = useSession((s) => s.lowData);
   const q = useQuery({
@@ -31,10 +33,21 @@ export default function FeedScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, paddingTop: insets.top + 4 }}>
         <Text style={{ flex: 1, fontFamily: theme.font.title, fontSize: 22, color: theme.text }}>CodeDrop</Text>
+        <IconButton label="Leaders" onPress={() => router.push('/leaders')}>
+          <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M8 4h8v6a4 4 0 0 1-8 0V4ZM8 6H4.5c0 3 1.2 5 3.8 5M16 6h3.5c0 3-1.2 5-3.8 5M12 14v5M8.5 20h7"
+              stroke={theme.text}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </IconButton>
         <IconButton label="Notifications" onPress={() => router.push('/notifications')}>
-          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+          <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
             <Path
               d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"
               stroke={theme.text}
@@ -44,44 +57,13 @@ export default function FeedScreen() {
             />
           </Svg>
         </IconButton>
-        <Pressable
-          accessibilityLabel="Post a pick"
-          onPress={() => router.push('/post')}
-          style={{
-            minWidth: 44,
-            minHeight: 44,
-            borderRadius: 22,
-            backgroundColor: theme.accent,
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginLeft: 4,
-          }}
-        >
-          <Text style={{ color: theme.accentOn, fontFamily: theme.font.uiSemi, fontSize: 22 }}>+</Text>
-        </Pressable>
+        <IconButton label="Post a pick" onPress={() => router.push('/post')}>
+          <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+            <Path d="M12 5v14M5 12h14" stroke={theme.text} strokeWidth={2} strokeLinecap="round" />
+          </Svg>
+        </IconButton>
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ flexGrow: 0 }}
-        contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 12 }}
-      >
-        {TABS.map((t) => (
-          <Pressable
-            key={t}
-            onPress={() => setTab(t)}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 14,
-              borderRadius: 999,
-              backgroundColor: tab === t ? theme.accent : theme.surface,
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ color: tab === t ? theme.accentOn : theme.text, fontFamily: theme.font.uiMed }}>{TAB_LABELS[t]}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      <TextTabs tabs={TABS.map((id) => ({ id, label: TAB_LABELS[id] }))} value={tab} onChange={setTab} />
       {q.isError && (q.error as ApiError).status === 0 ? (
         <View style={{ backgroundColor: theme.warnSurface, padding: 12, marginHorizontal: 16, borderRadius: 12 }}>
           <Body style={{ color: theme.warn }}>No connection. Showing odds from cache. Retry.</Body>

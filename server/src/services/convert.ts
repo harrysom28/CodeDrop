@@ -1,7 +1,9 @@
 import type { Bookie, Leg, Slip } from '../core/types.js';
 import type { ResolverRegistry } from '../core/bookies/registry.js';
 import { sameFixture } from '../core/teams.js';
+import { BOOKIE_LABELS } from '@codedrop/shared';
 import { HttpError } from '../errors.js';
+import { readSlip } from './readSlip.js';
 
 export interface ConvertLegStatus {
   source: Pick<Leg, 'homeTeam' | 'awayTeam' | 'market' | 'selection' | 'odds' | 'kickoff'>;
@@ -15,6 +17,8 @@ export interface ConvertResult {
   code: string;
   /** Present when the target bookie can mint a new booking code (none can yet). */
   convertedCode?: string;
+  /** False when we have no list of the target bookie's markets, so `available` says nothing. */
+  availabilityChecked: boolean;
   legsAvailable: number;
   legsTotal: number;
   legs: ConvertLegStatus[];
@@ -29,7 +33,7 @@ export interface ConvertResult {
  *
  * Without a live catalogue of open markets on the target bookie, "available" means we found a
  * same-fixture candidate in an optional catalogue; if no catalogue is provided every leg is
- * reported available:false so the app can still show "0 of N" honestly.
+ * reported available:false with availabilityChecked:false, and the app shows a list to add by hand.
  */
 export async function convertCode(
   input: { code: string; from: Bookie; to: Bookie },
@@ -42,8 +46,7 @@ export async function convertCode(
 ): Promise<ConvertResult> {
   if (input.from === input.to) throw new HttpError(400, 'Pick two different bookies');
 
-  const slip = await deps.registry.resolve(input.code.toUpperCase(), input.from);
-  if (!slip) throw new HttpError(404, 'Code not found or expired');
+  const slip = await readSlip(deps.registry, input.code.toUpperCase(), input.from);
 
   const catalogue = deps.targetCatalogue ?? [];
   const legs: ConvertLegStatus[] = slip.legs.map((leg) => {
@@ -85,6 +88,7 @@ export async function convertCode(
     to: input.to,
     code: slip.code,
     convertedCode,
+    availabilityChecked: deps.targetCatalogue !== undefined,
     legsAvailable,
     legsTotal: legs.length,
     legs,
@@ -92,8 +96,8 @@ export async function convertCode(
     oddsMatched,
     note: convertedCode
       ? `Converted to a ${input.to} code.`
-      : catalogue.length === 0
-        ? `Resolved ${legs.length} legs on ${input.from}. Target-bookie market catalogue not wired yet — open ${input.to} and place the legs manually, or capture a fixture for TODO_HARRISON.`
+      : !deps.targetCatalogue
+        ? `Read ${legs.length} legs from ${BOOKIE_LABELS[input.from]}. We can't create a ${BOOKIE_LABELS[input.to]} code yet, so add them there yourself.`
         : `${legsAvailable} of ${legs.length} legs available on ${input.to}.`,
   };
 }

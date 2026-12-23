@@ -1,38 +1,55 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
-import { mapRoom, mapRoomMessage } from '../mappers.js';
+import { mapRoom } from '../mappers.js';
 import { requireAdmin, requireUser } from '../middleware/auth.js';
-import { agreeMessage, listRooms, moderationQueue, postMessage, reportMessage } from '../services/rooms.js';
+import {
+  blockAuthor,
+  deleteMessage,
+  listRooms,
+  matchesToDiscuss,
+  moderationQueue,
+  openMatchRoom,
+  postMessage,
+  reportMessage,
+  roomDetail,
+  roomFeed,
+  setAgree,
+  shareableSlips,
+  unblockEveryone,
+} from '../services/rooms.js';
 import { getSupabase, isUuid, unwrap } from '../supabase.js';
 
 export function roomsRouter() {
   const r = Router();
 
-  r.get('/rooms', async (_req, res) => {
-    res.json({ items: await listRooms() });
+  r.get('/rooms', async (req, res) => {
+    const items = await listRooms(req.userId);
+    res.json({ items, suggested: await matchesToDiscuss(new Set(items.map((r) => r.key))) });
+  });
+
+  r.get('/rooms/shareable-slips', requireUser, async (req, res) => {
+    res.json({ items: await shareableSlips(req.userId!) });
+  });
+
+  r.get('/rooms/:id', async (req, res) => {
+    res.json(await roomDetail(String(req.params.id), req.userId));
   });
 
   r.get('/rooms/:id/messages', async (req, res) => {
-    if (!isUuid(req.params.id)) throw new HttpError(404, 'Room not found');
-    const rows = unwrap(
-      await getSupabase()
-        .from('room_messages')
-        .select('id, room_id, author_label, kind, text, pick_id, poll, agree_count, hidden, created_at')
-        .eq('room_id', req.params.id)
-        .eq('hidden', false)
-        .order('created_at', { ascending: false })
-        .limit(100),
-      'room messages list',
-    );
-    res.json({ items: (rows ?? []).reverse().map((m) => mapRoomMessage(m as Record<string, unknown>)) });
+    res.json({ items: await roomFeed(String(req.params.id), req.userId) });
+  });
+
+  /** Opens the chat for a match, making it if this is the first visit. */
+  r.post('/matches/:id/room', requireUser, async (req, res) => {
+    res.json(await openMatchRoom(String(req.params.id)));
   });
 
   r.post('/rooms/:id/messages', requireUser, async (req, res) => {
     const roomId = String(req.params.id);
     const body = z
-      .object({ text: z.string().max(500).optional(), pickId: z.string().optional() })
-      .refine((v) => v.text || v.pickId, { message: 'Send text or pickId' })
+      .object({ text: z.string().max(500).optional(), pickId: z.string().optional(), challengeId: z.string().optional(), replyToId: z.string().optional() })
+      .refine((v) => v.text || v.pickId || v.challengeId, { message: 'Send text, pickId or challengeId' })
       .parse(req.body);
     const msg = await postMessage({ roomId, userId: req.userId!, ...body });
     res.status(201).json(msg);
@@ -44,8 +61,23 @@ export function roomsRouter() {
   });
 
   r.post('/rooms/messages/:id/agree', requireUser, async (req, res) => {
-    const out = await agreeMessage(String(req.params.id), req.userId!);
-    res.json(out);
+    const { on } = z.object({ on: z.boolean().default(true) }).parse(req.body ?? {});
+    res.json(await setAgree(String(req.params.id), req.userId!, on));
+  });
+
+  r.delete('/rooms/messages/:id', requireUser, async (req, res) => {
+    await deleteMessage(String(req.params.id), req.userId!);
+    res.status(204).end();
+  });
+
+  r.post('/rooms/messages/:id/block', requireUser, async (req, res) => {
+    await blockAuthor(String(req.params.id), req.userId!);
+    res.json({ ok: true });
+  });
+
+  r.delete('/me/blocks', requireUser, async (req, res) => {
+    await unblockEveryone(req.userId!);
+    res.status(204).end();
   });
 
   r.post('/rooms/:id/mute', requireUser, requireAdmin, async (req, res) => {

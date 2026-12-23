@@ -8,8 +8,8 @@ export async function copyCode(code: string, props: Record<string, unknown>) {
   track('copy_completed', props);
 }
 
-/** Opens the bookie, with the slip loaded where it supports that. The code is already on the clipboard. */
-export async function openBookie(bookie: string, code: string) {
+/** Opens the bookie, with the slip loaded where it supports that. Leave `code` out if it belongs to another bookie. */
+export async function openBookie(bookie: string, code?: string) {
   if (!(bookie in BOOKIE_LINKS)) return;
   track('bookie_opened', { bookie });
   await Linking.openURL(bookieLink(bookie as Bookie, code));

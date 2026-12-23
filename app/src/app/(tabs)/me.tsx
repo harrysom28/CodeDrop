@@ -1,6 +1,8 @@
-import { Body, Button, Card, Mono, Screen, Title } from '@/components/ui';
+import { Body, Button, Card, ListRow, Mono, Screen, Title } from '@/components/ui';
 import { apiGet } from '@/lib/api';
 import { signOut } from '@/lib/auth';
+import { usePoints } from '@/lib/matches';
+import { points } from '@/lib/matchText';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import type { ApiUser } from '@codedrop/shared';
@@ -9,6 +11,7 @@ import { router } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 
 export default function Me() {
+  const month = new Date().toISOString().slice(0, 7);
   const sessionUser = useSession((s) => s.user);
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ['me'], queryFn: () => apiGet<ApiUser>('/me'), initialData: sessionUser ?? undefined });
@@ -21,36 +24,47 @@ export default function Me() {
     queryFn: () => apiGet<{ items: unknown[] }>('/me/bets?status=open'),
   });
 
+  const summary = useQuery({
+    queryKey: ['bets-summary', month],
+    queryFn: () => apiGet<{ totalPlNaira: number }>(`/me/bets/summary?month=${month}`),
+  });
+  const profit = summary.data?.totalPlNaira ?? 0;
+
+  const plays = usePoints();
+
   const u = me.data;
 
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <Title>{u?.displayName ?? u?.handle ?? 'You'}</Title>
-        <Body muted>@{u?.handle ?? 'set-a-handle'}</Body>
+        {u?.handle ? <Body muted>@{u.handle}</Body> : null}
         {u?.email ? <Body muted>{u.email}</Body> : null}
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
-          <Card style={{ flex: 1 }}>
-            <Body muted>My ROI</Body>
-            <Mono style={{ fontSize: 18, marginTop: 4 }}>—</Mono>
-          </Card>
-          <Card style={{ flex: 1 }}>
-            <Body muted>My bets</Body>
-            <Mono style={{ fontSize: 18, marginTop: 4 }}>{bets.data?.items.length ?? 0} open</Mono>
-            <View style={{ marginTop: 8 }}>
-              <Button label="Open" variant="outline" onPress={() => router.push('/bets')} />
-            </View>
-          </Card>
-        </View>
-        <Card style={{ marginTop: 12 }}>
-          <Body muted>Wallet</Body>
-          <Mono style={{ fontSize: 22, marginTop: 4 }}>₦{(wallet.data?.balanceNaira ?? 0).toLocaleString('en-NG')}</Mono>
-          <Body style={{ marginTop: 8 }}>{wallet.data?.note ?? 'For subscriptions and tipster earnings. Never holds bet stakes.'}</Body>
+        <Card style={{ marginTop: 16, padding: 0 }}>
+          <View style={{ padding: 16 }}>
+            <Body muted>Profit this month</Body>
+            <Mono style={{ fontSize: 30, marginTop: 4, color: profit > 0 ? theme.accent : profit < 0 ? theme.loss : theme.text }}>
+              {profit < 0 ? '-' : ''}₦{Math.abs(profit).toLocaleString('en-NG')}
+            </Mono>
+            <Body muted style={{ marginTop: 4, fontSize: 13 }}>From settled bets you tracked here.</Body>
+          </View>
+          <ListRow label="My bets" detail={bets.data ? `${bets.data.items.length} open` : undefined} onPress={() => router.push('/bets')} />
         </Card>
-        <View style={{ gap: 8, marginTop: 16 }}>
-          <Button label="Settings" variant="outline" onPress={() => router.push('/settings')} />
-          <Button label="Limits & take a break" variant="outline" onPress={() => router.push('/limits')} />
-          <Button label="Claim your profile" variant="outline" onPress={() => router.push('/claim')} />
+        {wallet.data?.balanceNaira ? (
+          <Card style={{ marginTop: 12 }}>
+            <Body muted>Wallet</Body>
+            <Mono style={{ fontSize: 22, marginTop: 4 }}>₦{wallet.data.balanceNaira.toLocaleString('en-NG')}</Mono>
+            <Body style={{ marginTop: 8 }}>{wallet.data.note}</Body>
+          </Card>
+        ) : null}
+        <Card style={{ marginTop: 12, padding: 0 }}>
+          <ListRow first label="My plays" detail={plays.data ? points(plays.data.balance) : undefined} onPress={() => router.push('/plays')} />
+          <ListRow label="Leaders" onPress={() => router.push('/leaders')} />
+          <ListRow label="Limits & take a break" onPress={() => router.push('/limits')} />
+          <ListRow label="Claim your channel" onPress={() => router.push('/claim')} />
+          <ListRow label="Settings" onPress={() => router.push('/settings')} />
+        </Card>
+        <View style={{ marginTop: 16 }}>
           <Button
             label="Sign out"
             variant="ghost"

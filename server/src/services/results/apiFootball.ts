@@ -52,14 +52,14 @@ const MOVED_EARLIER_MS = 12 * HOUR;
 
 const PLAYED = new Set(['FT', 'AET', 'PEN']);
 /** Postponed, cancelled, abandoned, suspended, interrupted, awarded, walkover. */
-const CALLED_OFF = new Set(['PST', 'CANC', 'ABD', 'SUSP', 'INT', 'AWD', 'WO']);
+export const CALLED_OFF = new Set(['PST', 'CANC', 'ABD', 'SUSP', 'INT', 'AWD', 'WO']);
 
 const statusOf = (f: ApiFootballFixture) => f.fixture.status.short;
 const kickoffOf = (f: ApiFootballFixture) => f.fixture.timestamp * 1000;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** The 90-minute score, or undefined when the provider hasn't given one we can trust. */
-function regulationScore(f: ApiFootballFixture): Scoreline | undefined {
+export function regulationScore(f: ApiFootballFixture): Scoreline | undefined {
   if (!PLAYED.has(statusOf(f))) return undefined;
   const full = f.score?.fulltime;
   const goals = full?.home != null && full.away != null ? full : statusOf(f) === 'FT' ? f.goals : undefined;

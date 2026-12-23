@@ -27,6 +27,16 @@ async function withServer(fn: (call: Call) => Promise<void>) {
   }
 }
 
+test('an account that no longer exists is told apart from one that skipped the age step', async () => {
+  const gone = '00000000-0000-4000-8000-000000000001';
+  const minor = (await createUser({ over18_confirmed: false })).id;
+  await withServer(async (call) => {
+    for (const id of [gone, minor]) assert.equal((await call('GET', '/rooms', id)).body.code, 'age_unconfirmed');
+    assert.equal((await call('GET', '/me', gone)).status, 404);
+    assert.equal((await call('GET', '/me', minor)).body.over18Confirmed, false);
+  });
+});
+
 const LEGS = JSON.stringify([
   { eventId: 'e', homeTeam: 'A', awayTeam: 'B', market: '1X2', selection: 'Home', odds: 2, kickoff: new Date(Date.now() + 5 * 3600_000) },
 ]);
@@ -148,6 +158,7 @@ test('copying returns the code with its bookie and records the event', () =>
     const { id } = await createUser({});
     const pick = await addPick();
     const res = await call('POST', `/picks/${pick}/copy`, id, { bookie: 'sportybet' });
+    assert.equal((await sql('select * from user_bets')).length, 0, 'copying alone never records a bet');
     assert.deepEqual([res.body.code, res.body.bookie, res.body.copyCount], ['ABC123', 'sportybet', 1]);
     assert.equal((await call('POST', `/picks/${pick}/copy`, id, { bookie: 'bet9ja' })).status, 400, 'the code only works on SportyBet');
 

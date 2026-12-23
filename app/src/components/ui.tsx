@@ -1,9 +1,11 @@
 import { theme } from '@/theme';
 import { Link } from 'expo-router';
 import type { ReactNode } from 'react';
+import Svg, { Path } from 'react-native-svg';
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   type TextProps,
@@ -103,6 +105,106 @@ export function Button({
   );
 }
 
+/** One choice out of several. Lime is kept for the main action, so a chosen chip is only tinted. */
+export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      onPress={onPress}
+      style={{
+        minHeight: theme.tap,
+        paddingHorizontal: 14,
+        borderRadius: theme.radius.pill,
+        borderWidth: 1,
+        borderColor: on ? theme.accentBorder : theme.border,
+        backgroundColor: on ? theme.accentSurface : theme.surface,
+        justifyContent: 'center',
+      }}
+    >
+      <Text style={{ color: on ? theme.accent : theme.text, fontFamily: theme.font.uiMed }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** Underlined tabs for switching the list below. */
+export function TextTabs<T extends string>({ tabs, value, onChange }: { tabs: Array<{ id: T; label: string }>; value: T; onChange: (id: T) => void }) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: theme.border }}
+      contentContainerStyle={{ gap: 20, paddingHorizontal: theme.gutter }}
+    >
+      {tabs.map((t) => {
+        const on = t.id === value;
+        return (
+          <Pressable
+            key={t.id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            onPress={() => onChange(t.id)}
+            style={{ minHeight: theme.tap, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: on ? theme.text : 'transparent' }}
+          >
+            <Text style={{ color: on ? theme.text : theme.textMuted, fontFamily: on ? theme.font.uiSemi : theme.font.uiMed, fontSize: 15 }}>
+              {t.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** A row that opens another screen. Stack several inside one Card with no padding. */
+export function ListRow({ label, detail, first, onPress }: { label: string; detail?: string; first?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={{
+        minHeight: 52,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: theme.space[4],
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: theme.border,
+      }}
+    >
+      <Text style={{ flex: 1, color: theme.text, fontFamily: theme.font.uiMed, fontSize: 15 }}>{label}</Text>
+      {detail ? <Body muted>{detail}</Body> : null}
+      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+        <Path d="M6 4l4 4-4 4" stroke={theme.textMuted} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    </Pressable>
+  );
+}
+
+/** The box of a checkbox row. The row itself carries the checkbox role. */
+export function Tick({ on }: { on: boolean }) {
+  return (
+    <View
+      style={{
+        width: 24,
+        height: 24,
+        borderRadius: 7,
+        borderWidth: on ? 0 : 1.5,
+        borderColor: theme.textMuted,
+        backgroundColor: on ? theme.accent : 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {on ? (
+        <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+          <Path d="M3.5 8.5l3 3 6-7" stroke={theme.accentOn} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      ) : null}
+    </View>
+  );
+}
+
 export function IconButton({
   label,
   onPress,
@@ -167,5 +269,5 @@ export function TextLink({ href, children }: { href: string; children: string })
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  center: { flex: 1, backgroundColor: theme.bg, alignItems: 'center', justifyContent: 'center', padding: 24 },
 });

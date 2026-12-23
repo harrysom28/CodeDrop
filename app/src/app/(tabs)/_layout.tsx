@@ -1,7 +1,9 @@
 import { PlayGate } from '@/components/PlayGate';
 import { TabIcon } from '@/components/TabIcons';
 import { theme } from '@/theme';
-import { Tabs } from 'expo-router';
+import { takeLink } from '@/lib/pendingLink';
+import { router, Tabs } from 'expo-router';
+import { useEffect } from 'react';
 import { Text } from 'react-native';
 
 function Label({ name, focused }: { name: string; focused: boolean }) {
@@ -13,13 +15,21 @@ function Label({ name, focused }: { name: string; focused: boolean }) {
 }
 
 export default function TabsLayout() {
+  // Someone who tapped a link before signing in goes where it pointed.
+  useEffect(() => {
+    const link = takeLink();
+    if (link) router.push(link as never);
+  }, []);
+
   return (
     <Tabs
       screenLayout={({ children, route }) => (route.name === 'me' ? <>{children}</> : <PlayGate>{children}</PlayGate>)}
       screenOptions={{
         headerStyle: { backgroundColor: theme.bg },
         headerTintColor: theme.text,
+        headerTitleStyle: { fontFamily: theme.font.uiSemi },
         headerShadowVisible: false,
+        sceneStyle: { backgroundColor: theme.bg },
         tabBarStyle: {
           backgroundColor: theme.surface,
           borderTopColor: theme.border,
@@ -33,6 +43,7 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Feed',
+          headerShown: false,
           tabBarIcon: ({ focused }) => <TabIcon name="feed" focused={focused} />,
           tabBarLabel: ({ focused }) => <Label name="Feed" focused={focused} />,
         }}
@@ -46,11 +57,11 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="leaders"
+        name="play"
         options={{
-          title: 'Leaders',
-          tabBarIcon: ({ focused }) => <TabIcon name="leaders" focused={focused} />,
-          tabBarLabel: ({ focused }) => <Label name="Leaders" focused={focused} />,
+          title: 'Play',
+          tabBarIcon: ({ focused }) => <TabIcon name="play" focused={focused} />,
+          tabBarLabel: ({ focused }) => <Label name="Play" focused={focused} />,
         }}
       />
       <Tabs.Screen

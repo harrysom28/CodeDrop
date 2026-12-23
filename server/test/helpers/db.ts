@@ -160,22 +160,46 @@ async function asRole<T>(role: string, fn: (c: pg.PoolClient) => Promise<T>): Pr
   }
 }
 
+/** One condition, e.g. column `kind` with `eq.general` or `in.(a,b)`. */
+function condition(col: string, raw: string, params: unknown[]): string {
+  const negate = raw.startsWith('not.');
+  const [, op, value] = /^([a-z]+)\.(.*)$/s.exec(negate ? raw.slice(4) : raw) ?? [];
+  let clause: string;
+  if (op === 'is' && value === 'null') clause = `${ident(col)} is null`;
+  else if (op === 'in') {
+    params.push(value!.slice(1, -1).split(',').map((v) => v.replace(/^"|"$/g, '')));
+    clause = `${ident(col)}::text = any($${params.length})`;
+  } else if (op && OPS[op]) {
+    params.push(op === 'like' ? value!.replaceAll('*', '%') : value);
+    clause = `${ident(col)} ${OPS[op]} $${params.length}`;
+  } else throw new Error(`Test db: unsupported filter ${col}=${raw}`);
+  return negate ? `not (${clause})` : clause;
+}
+
+/** A group such as `(kind.eq.a,and(x.gt.1,y.lt.2))`, split on the commas outside inner brackets. */
+function group(joiner: 'or' | 'and', raw: string, params: unknown[]): string {
+  const parts: string[] = [''];
+  let depth = 0;
+  for (const c of raw.slice(1, -1)) {
+    if (c === '(') depth++;
+    if (c === ')') depth--;
+    if (c === ',' && depth === 0) parts.push('');
+    else parts[parts.length - 1] += c;
+  }
+  const clauses = parts.map((part) => {
+    const [, inner, body] = /^(or|and)(\(.*\))$/s.exec(part) ?? [];
+    if (inner) return group(inner as 'or' | 'and', body!, params);
+    const dot = part.indexOf('.');
+    return condition(part.slice(0, dot), part.slice(dot + 1), params);
+  });
+  return `(${clauses.join(` ${joiner} `)})`;
+}
+
 function where(query: URLSearchParams, params: unknown[]): string {
   const clauses: string[] = [];
   for (const [col, raw] of query) {
     if (RESERVED.has(col)) continue;
-    const negate = raw.startsWith('not.');
-    const [, op, value] = /^([a-z]+)\.(.*)$/s.exec(negate ? raw.slice(4) : raw) ?? [];
-    let clause: string;
-    if (op === 'is' && value === 'null') clause = `${ident(col)} is null`;
-    else if (op === 'in') {
-      params.push(value!.slice(1, -1).split(',').map((v) => v.replace(/^"|"$/g, '')));
-      clause = `${ident(col)}::text = any($${params.length})`;
-    } else if (op && OPS[op]) {
-      params.push(op === 'like' ? value!.replaceAll('*', '%') : value);
-      clause = `${ident(col)} ${OPS[op]} $${params.length}`;
-    } else throw new Error(`Test db: unsupported filter ${col}=${raw}`);
-    clauses.push(negate ? `not (${clause})` : clause);
+    clauses.push(col === 'or' || col === 'and' ? group(col, raw, params) : condition(col, raw, params));
   }
   return clauses.length ? ` where ${clauses.join(' and ')}` : '';
 }
@@ -190,7 +214,7 @@ async function columnsWithEmbeds(select: string | null, table: string): Promise<
   const plain: string[] = [];
   const embeds: string[] = [];
   for (const part of (select ?? '*').match(/[^,(]+(?:\([^)]*\))?/g) ?? []) {
-    const [, other, fk, cols] = /^\s*(\w+)(?:!(\w+))?\((.*)\)$/s.exec(part) ?? [];
+    const [, alias, other, fk, cols] = /^\s*(?:(\w+):)?(\w+)(?:!(\w+))?\((.*)\)$/s.exec(part) ?? [];
     if (!other) {
       plain.push(part);
       continue;
@@ -206,7 +230,7 @@ async function columnsWithEmbeds(select: string | null, table: string): Promise<
     const { own, col } = links[0]!;
     const row = `select ${columns(cols!)} from public.${ident(other)} e where ${own ? `e.id = t.${ident(col)}` : `e.${ident(col)} = t.id`}`;
     embeds.push(
-      own ? `(select to_json(r) from (${row}) r) as ${ident(other)}` : `(select coalesce(json_agg(r), '[]') from (${row}) r) as ${ident(other)}`,
+      own ? `(select to_json(r) from (${row}) r) as ${ident(alias ?? other)}` : `(select coalesce(json_agg(r), '[]') from (${row}) r) as ${ident(alias ?? other)}`,
     );
   }
   return [columns(plain.join(',')), ...embeds].join(', ');
@@ -239,7 +263,8 @@ const postgrest: typeof fetch = async (input, init) => {
       const fn = path.slice(4);
       const args = Object.entries(body ?? {});
       const call = `public.${ident(fn)}(${args.map(([k], i) => `${ident(k)} => $${i + 1}`)})`;
-      const values = args.map(([, v]) => v);
+      // A list of objects is a jsonb argument; pg would send any array as a Postgres array.
+      const values = args.map(([, v]) => (Array.isArray(v) && v.some((x) => typeof x === 'object') ? JSON.stringify(v) : v));
       const [meta] = await sql<{ proretset: boolean }>(
         `select proretset from pg_proc where proname = $1 and pronamespace = 'public'::regnamespace`,
         [fn],

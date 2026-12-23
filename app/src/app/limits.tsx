@@ -25,9 +25,10 @@ export default function Limits() {
   return (
     <Screen style={{ paddingHorizontal: 0 }}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: theme.gutter, paddingBottom: 40 }}>
-      <Title style={{ fontSize: 22 }}>Limits & take a break</Title>
-      <Body style={{ marginTop: 8 }}>
-        Weekly wallet spend (subscriptions only — never bet stakes). Raising a limit takes 24 hours. Lowering is instant.
+      <PlayLimits />
+      <Title style={{ fontSize: 18, marginTop: 28 }}>Weekly wallet limit</Title>
+      <Body style={{ marginTop: 4 }}>
+        For subscriptions only, never bet stakes. Raising a limit takes 24 hours. Lowering is instant.
       </Body>
       {q.data?.pendingLimitNaira != null && q.data.pendingLimitEffectiveAt ? (
         <Body style={{ color: theme.warn, marginTop: 8 }}>
@@ -55,6 +56,7 @@ export default function Limits() {
       <View style={{ marginTop: 12 }}>
         <Button
           label="Save limit"
+          variant="outline"
           onPress={async () => {
             setError(null);
             setMsg(null);
@@ -70,7 +72,6 @@ export default function Limits() {
       </View>
       {error ? <Body style={{ color: theme.loss, marginTop: 12 }}>{error}</Body> : null}
       {msg ? <Body style={{ color: theme.accent, marginTop: 12 }}>{msg}</Body> : null}
-      <PlayLimits />
     </ScrollView>
     </Screen>
   );

@@ -7,6 +7,7 @@ export const NOTIFICATION_TYPES = [
   'room_live',
   'mention',
   'escrow',
+  'challenge',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -70,6 +71,8 @@ export async function enqueueNotification(input: {
   body: string;
   data?: Record<string, unknown>;
   tipsterId?: string;
+  /** It asks the person to bet, so it is dropped while they are taking a break. */
+  invitesBetting?: boolean;
   now?: Date;
 }): Promise<{ created: boolean; pushed: boolean; reason?: string }> {
   const sb = getSupabase();
@@ -97,7 +100,7 @@ export async function enqueueNotification(input: {
   const now = input.now ?? new Date();
   const onBreak = Boolean(user.break_until) && new Date(String(user.break_until)) > now;
   // During a break nothing that invites betting is sent; the rest waits quietly in the app.
-  if (onBreak && ['tipster_pick', 'room_live', 'mention'].includes(input.type)) {
+  if (onBreak && (input.invitesBetting || ['tipster_pick', 'room_live', 'mention'].includes(input.type))) {
     return { created: false, pushed: false, reason: 'on_break' };
   }
 

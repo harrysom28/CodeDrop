@@ -27,7 +27,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 SplashScreen.preventAutoHideAsync();
 
-const PAUSED_SCREENS = new Set(['pick/[id]', 'tipster/[id]', 'post', 'room/[id]']);
+const PAUSED_SCREENS = new Set(['pick/[id]', 'tipster/[id]', 'post', 'room/[id]', 'leaders', 'match/[id]', 'challenge/[id]', 'challenge/new']);
 
 export default function RootLayout() {
   const [client] = useState(() => new QueryClient());
@@ -74,22 +74,27 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
-          <Stack.Screen name="(onboarding)" options={{ headerShown: false }} />
+          <Stack.Screen name="(onboarding)" options={{ title: 'Sign in', headerShown: false }} />
           <Stack.Protected guard={signedIn}>
             <Stack.Screen name="delete-account" options={{ title: 'Delete account' }} />
           </Stack.Protected>
           <Stack.Protected guard={adult}>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="(tabs)" options={{ title: 'CodeDrop', headerShown: false }} />
             <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
             <Stack.Screen name="post" options={{ title: 'Post a pick' }} />
             <Stack.Screen name="pick/[id]" options={{ title: 'Slip' }} />
             <Stack.Screen name="tipster/[id]" options={{ title: 'Tipster' }} />
             <Stack.Screen name="bets" options={{ title: 'My bets' }} />
-            <Stack.Screen name="claim" options={{ title: 'Claim your profile' }} />
+            <Stack.Screen name="claim" options={{ title: 'Claim your channel' }} />
             <Stack.Screen name="badge" options={{ title: 'Verification' }} />
             <Stack.Screen name="limits" options={{ title: 'Limits & take a break' }} />
             <Stack.Screen name="settings" options={{ title: 'Settings' }} />
-            <Stack.Screen name="room/[id]" options={{ title: 'Room' }} />
+            <Stack.Screen name="leaders" options={{ title: 'Leaders' }} />
+            <Stack.Screen name="match/[id]" options={{ title: 'Match' }} />
+            <Stack.Screen name="challenge/new" options={{ title: 'New challenge' }} />
+            <Stack.Screen name="challenge/[id]" options={{ title: 'Challenge' }} />
+            <Stack.Screen name="plays" options={{ title: 'My plays' }} />
+            <Stack.Screen name="room/[id]" options={{ title: 'Chat', headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="proof/[id]" options={{ title: 'Proof' }} />
           </Stack.Protected>
         </Stack>

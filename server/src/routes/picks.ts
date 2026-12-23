@@ -8,6 +8,7 @@ import { requireUser } from '../middleware/auth.js';
 import { enqueueNotification } from '../services/notifications.js';
 import { buildLockedPick, PickRejected, presentPick } from '../services/picks.js';
 import { rethrowStakeLimit } from '../services/playLimits.js';
+import { readSlip } from '../services/readSlip.js';
 import { hasActiveSubscription } from '../services/subscriptions.js';
 import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
 import type { ResolverRegistry } from '../core/bookies/registry.js';
@@ -39,8 +40,7 @@ export function picksRouter(registry: ResolverRegistry) {
 
   r.get('/preview/:bookie/:code', async (req, res) => {
     const bookie = z.enum(BOOKIES).parse(req.params.bookie);
-    const slip = await registry.resolve(req.params.code.toUpperCase(), bookie);
-    if (!slip) throw new HttpError(404, 'Code not found or expired');
+    const slip = await readSlip(registry, req.params.code.toUpperCase(), bookie);
     res.json(slip);
   });
 
@@ -58,8 +58,7 @@ export function picksRouter(registry: ResolverRegistry) {
     let resolvedBookie: string | null = body.bookie ?? null;
     let sourceVerified = false;
     if (body.code) {
-      const slip = await registry.resolve(body.code, body.bookie ?? 'unknown');
-      if (!slip) throw new HttpError(404, 'Code not found or expired');
+      const slip = await readSlip(registry, body.code, body.bookie ?? 'unknown');
       legs = slip.legs;
       resolvedBookie = slip.bookie;
       sourceVerified = true;
@@ -131,11 +130,13 @@ export function picksRouter(registry: ResolverRegistry) {
   r.get('/:id', async (req, res) => {
     if (!isUuid(req.params.id)) throw new HttpError(404, 'Pick not found');
     const row = unwrap(
-      await getSupabase().from('picks').select('*').eq('id', req.params.id).maybeSingle(),
+      await getSupabase().from('picks').select('*, users!picks_tipster_id_fkey(handle, display_name)').eq('id', req.params.id).maybeSingle(),
       'picks get',
     );
     if (!row) throw new HttpError(404, 'Pick not found');
     const pick = mapPick(row as Record<string, unknown>, true);
+    const author = row.users as unknown as { handle: string | null; display_name: string | null } | null;
+    pick.tipsterHandle = author?.handle ?? author?.display_name ?? null;
     const isOwner = req.userId === pick.tipsterId;
     const isSubscriber =
       pick.visibility === 'vip' && !isOwner

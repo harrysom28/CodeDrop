@@ -3,17 +3,18 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { authMode, getSupabaseClient } from './supabase';
 import type { ApiUser } from '@codedrop/shared';
+import type { CodeSent } from './emailCode';
 
 interface SessionState {
   userId: string | null;
   user: ApiUser | null;
   lowData: boolean;
   hydrated: boolean;
-  /** The 18+ box was ticked in this sign-up. Kept in memory so a link can't supply it. */
-  over18Ticked: boolean;
+  /** The last sign-in code we emailed, until it's used. */
+  codeSent: CodeSent | null;
   setSession: (s: { userId?: string | null; user?: ApiUser | null }) => void;
   setLowData: (v: boolean) => void;
-  setOver18Ticked: (v: boolean) => void;
+  setCodeSent: (v: CodeSent | null) => void;
   signOut: () => void;
 }
 
@@ -24,16 +25,16 @@ export const useSession = create<SessionState>()(
       user: null,
       lowData: false,
       hydrated: false,
-      over18Ticked: false,
+      codeSent: null,
       setSession: (s) => set((prev) => ({ ...prev, ...s })),
       setLowData: (lowData) => set({ lowData }),
-      setOver18Ticked: (over18Ticked) => set({ over18Ticked }),
-      signOut: () => set({ userId: null, user: null, over18Ticked: false }),
+      setCodeSent: (codeSent) => set({ codeSent }),
+      signOut: () => set({ userId: null, user: null, codeSent: null }),
     }),
     {
       name: 'codedrop-session',
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (s) => ({ userId: s.userId, user: s.user, lowData: s.lowData }),
+      partialize: (s) => ({ userId: s.userId, user: s.user, lowData: s.lowData, codeSent: s.codeSent }),
       onRehydrateStorage: () => () => {
         useSession.setState({ hydrated: true });
       },
