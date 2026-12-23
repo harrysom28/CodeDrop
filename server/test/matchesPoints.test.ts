@@ -46,9 +46,10 @@ function fakeApi() {
       calls.push(url);
       const q = new URL(url).searchParams;
       let response: unknown[] = [];
-      if (url.includes('/odds')) response = q.get('page') === '1' ? [odds(1, '1.50')] : [odds(2, '1.60')];
+      if (url.includes('/leagues')) response = [{ seasons: [{ year: 2027, current: true }] }];
+      else if (url.includes('/odds')) response = q.get('page') === '1' ? [odds(1, '1.50')] : [odds(2, '1.60')];
       else if (q.get('ids')) response = games.filter((g) => q.get('ids')!.split('-').includes(String(g.fixture.id)));
-      else response = calls.length === 1 ? [...past, ...games] : url.includes('season') && calls.length === 2 ? [] : [...past, ...games];
+      else if (q.get('season') === '2027') response = [...past, ...games];
       return { ok: true, status: 200, json: async () => (down ? { errors: { requests: 'limit reached' } } : { response, paging: { total: 2 } }) };
     },
   });
@@ -89,6 +90,8 @@ test('the agent saves real upcoming games with odds, form and one pick each', as
   const api = fakeApi();
   assert.deepEqual(await refreshMatches(api.feed), { saved: 3, failed: 0, errors: [] });
   assert.ok(api.calls.some((c) => c.includes('page=2')), 'reads every page of odds');
+  assert.equal(api.calls.filter((c) => c.includes('/leagues')).length, 1, 'asks for the season once');
+  assert.ok(api.calls.filter((c) => c.includes('/odds')).every((c) => c.includes('season=2027')), "uses the league's own season year");
   await withServer(async (call) => {
     const { body } = await call('GET', '/matches');
     assert.deepEqual(body.items.map((m: any) => [m.homeTeam, m.pricedByBookies]), [['Arsenal', true], ['Everton', true], ['Fulham', false]]);

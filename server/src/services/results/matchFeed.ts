@@ -39,11 +39,6 @@ const GOALS_OVER_UNDER = 5;
 const IDS_PER_REQUEST = 20;
 const NOT_STARTED = new Set(['NS', 'TBD']);
 
-/** Seasons are named by the year they start in; European and Nigerian ones start after June. */
-export function seasonOf(now: Date): number {
-  return now.getUTCMonth() >= 6 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
-}
-
 const average = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
 /** Averages every bookmaker that prices all three results; one bookmaker's slip-up shouldn't set our odds. */
@@ -91,6 +86,8 @@ function toMatch(f: LeagueFixture): FeedMatch {
 export function apiFootballFeed(opts: { apiKey: string; leagues: number[]; fetchFn?: FetchLike; baseUrl?: string }): MatchFeed {
   const fetchFn = opts.fetchFn ?? ((url, init) => fetch(url, init));
   const base = opts.baseUrl ?? 'https://v3.football.api-sports.io';
+  /** Asked once a day: Europe names a season by the year it starts, the NPFL by the year it ends. */
+  const currentSeasons = new Map<string, number>();
   /** Last season never changes, so one request each is enough while the worker runs. */
   const finishedSeasons = new Map<string, LeagueFixture[]>();
 
@@ -106,10 +103,21 @@ export function apiFootballFeed(opts: { apiKey: string; leagues: number[]; fetch
     return { response: json.response, pages: json.paging?.total ?? 1 };
   }
 
+  async function seasonOf(league: number, now: Date): Promise<number> {
+    const key = `${league}:${now.toISOString().slice(0, 10)}`;
+    const known = currentSeasons.get(key);
+    if (known) return known;
+    const [found] = (await get<{ seasons: Array<{ year: number; current: boolean }> }>(`/leagues?id=${league}&current=true`)).response;
+    const year = found?.seasons.find((s) => s.current)?.year;
+    if (!year) throw new Error(`API-Football has no current season for league ${league}`);
+    currentSeasons.set(key, year);
+    return year;
+  }
+
   return {
     leagues: opts.leagues,
     async season(league, now) {
-      const year = seasonOf(now);
+      const year = await seasonOf(league, now);
       const current = (await get<LeagueFixture>(`/fixtures?league=${league}&season=${year}`)).response;
       const key = `${league}:${year - 1}`;
       if (!finishedSeasons.has(key)) {
@@ -125,8 +133,9 @@ export function apiFootballFeed(opts: { apiKey: string; leagues: number[]; fetch
     },
     async odds(league, day, now) {
       const out = new Map<string, MarketOdds>();
+      const season = await seasonOf(league, now);
       for (let page = 1, pages = 1; page <= pages; page++) {
-        const got = await get<OddsRow>(`/odds?league=${league}&season=${seasonOf(now)}&date=${day}&page=${page}`);
+        const got = await get<OddsRow>(`/odds?league=${league}&season=${season}&date=${day}&page=${page}`);
         pages = got.pages;
         for (const row of got.response) {
           const odds = averageOdds(row);
