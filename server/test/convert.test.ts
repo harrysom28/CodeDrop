@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { memoryCache, ResolverRegistry } from '../src/core/bookies/registry.js';
 import { parseSportyBetShare } from '../src/core/bookies/sportybet.js';
 import { convertCode } from '../src/services/convert.js';
+import { CodeNotFoundError } from '../src/core/bookies/types.js';
 import { HttpError } from '../src/errors.js';
 
 const KO = Date.parse('2026-10-31T15:00:00Z');
@@ -77,4 +78,15 @@ test('convert rejects same bookie and missing codes', async () => {
     { minIntervalMs: 0 },
   );
   await assert.rejects(() => convertCode({ code: 'DEAD', from: 'sportybet', to: 'bet9ja' }, { registry: empty }), HttpError);
+});
+
+test('a bookie we have no way to read is not reported as a missing code', async () => {
+  const status = (from: 'sportybet' | 'bet9ja') => (e: unknown) => e instanceof HttpError && e.status === (from === 'bet9ja' ? 501 : 404);
+  const none = new ResolverRegistry(
+    [{ bookie: 'sportybet', resolve: async (code) => { throw new CodeNotFoundError('sportybet', code); } }],
+    memoryCache(),
+    { minIntervalMs: 0 },
+  );
+  await assert.rejects(() => convertCode({ code: 'CD1455', from: 'bet9ja', to: 'sportybet' }, { registry: none }), status('bet9ja'));
+  await assert.rejects(() => convertCode({ code: 'CD1455', from: 'sportybet', to: 'bet9ja' }, { registry: none }), status('sportybet'));
 });

@@ -3,6 +3,7 @@ import type { ResolverRegistry } from '../core/bookies/registry.js';
 import { sameFixture } from '../core/teams.js';
 import { BOOKIE_LABELS } from '@codedrop/shared';
 import { HttpError } from '../errors.js';
+import { readSlip } from './readSlip.js';
 
 export interface ConvertLegStatus {
   source: Pick<Leg, 'homeTeam' | 'awayTeam' | 'market' | 'selection' | 'odds' | 'kickoff'>;
@@ -45,8 +46,7 @@ export async function convertCode(
 ): Promise<ConvertResult> {
   if (input.from === input.to) throw new HttpError(400, 'Pick two different bookies');
 
-  const slip = await deps.registry.resolve(input.code.toUpperCase(), input.from);
-  if (!slip) throw new HttpError(404, 'Code not found or expired');
+  const slip = await readSlip(deps.registry, input.code.toUpperCase(), input.from);
 
   const catalogue = deps.targetCatalogue ?? [];
   const legs: ConvertLegStatus[] = slip.legs.map((leg) => {
