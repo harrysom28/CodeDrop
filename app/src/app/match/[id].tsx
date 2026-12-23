@@ -6,6 +6,7 @@ import { track } from '@/lib/analytics';
 import { apiGet, apiPost } from '@/lib/api';
 import { type Challenge, type FormGame, type Match } from '@/lib/matches';
 import { kickoffText, points } from '@/lib/matchText';
+import { useOpenMatchRoom } from '@/lib/openRoom';
 import { theme } from '@/theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -63,6 +64,7 @@ export default function MatchScreen() {
   const [stake, setStake] = useState(100);
   const q = useQuery({ queryKey: ['match', id], queryFn: () => apiGet<Detail>(`/matches/${id}`) });
   const m = q.data;
+  const chat = useOpenMatchRoom();
   const keyOf = (o: { market: string; selection: string }) => `${o.market}|${o.selection}`;
   const option = m?.options.find((o) => keyOf(o) === (chosen ?? (m.pick ? keyOf(m.pick) : '')));
 
@@ -113,6 +115,13 @@ export default function MatchScreen() {
         <Body muted style={{ marginTop: 6 }}>
           {m.league} · {m.status === 'void' ? 'Called off' : m.status === 'finished' ? 'Full time' : open ? kickoffText(m.kickoff) : 'Started'}
         </Body>
+
+        {m.status !== 'void' && Date.parse(m.kickoff) + 4 * 3600_000 > Date.now() ? (
+          <View style={{ marginTop: 14 }}>
+            <Button label={chat.isPending ? 'Opening' : 'Chat about this match'} variant="outline" disabled={chat.isPending} onPress={() => chat.mutate(id)} />
+            {chat.isError ? <Body style={{ color: theme.loss, marginTop: 6 }}>{(chat.error as Error).message}</Body> : null}
+          </View>
+        ) : null}
 
         {open && m.options.length ? (
           <>

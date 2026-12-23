@@ -93,7 +93,7 @@ export default function RootLayout() {
             <Stack.Screen name="match/[id]" options={{ title: 'Match' }} />
             <Stack.Screen name="challenge/[id]" options={{ title: 'Challenge' }} />
             <Stack.Screen name="plays" options={{ title: 'My plays' }} />
-            <Stack.Screen name="room/[id]" options={{ title: 'Room' }} />
+            <Stack.Screen name="room/[id]" options={{ title: 'Chat', headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="proof/[id]" options={{ title: 'Proof' }} />
           </Stack.Protected>
         </Stack>

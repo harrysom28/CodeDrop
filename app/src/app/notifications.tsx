@@ -2,13 +2,14 @@ import { Body, Card, Empty, ErrorState, Loading, Screen } from '@/components/ui'
 import { apiGet, apiPatch } from '@/lib/api';
 import { theme } from '@/theme';
 import { useQuery } from '@tanstack/react-query';
+import { router } from 'expo-router';
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { useState } from 'react';
 
 export default function Notifications() {
   const q = useQuery({
     queryKey: ['notifications'],
-    queryFn: () => apiGet<{ items: Array<{ _id: string; title: string; body: string }> }>('/me/notifications'),
+    queryFn: () => apiGet<{ items: Array<{ _id: string; title: string; body: string; data?: { roomId?: string } | null }> }>('/me/notifications'),
   });
   const prefs = useQuery({
     queryKey: ['notif-prefs'],
@@ -38,10 +39,17 @@ export default function Notifications() {
           <Empty title="No notifications" body="Quiet hours default to 1am–7am." />
         ) : (
           q.data.items.map((n) => (
-            <Card key={n._id} style={{ marginBottom: 8 }}>
-              <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi }}>{n.title}</Text>
-              <Body style={{ marginTop: 4 }}>{n.body}</Body>
-            </Card>
+            <Pressable
+              key={n._id}
+              accessibilityRole={n.data?.roomId ? 'button' : undefined}
+              disabled={!n.data?.roomId}
+              onPress={() => router.push(`/room/${n.data!.roomId}`)}
+            >
+              <Card style={{ marginBottom: 8 }}>
+                <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi }}>{n.title}</Text>
+                <Body style={{ marginTop: 4 }}>{n.body}</Body>
+              </Card>
+            </Pressable>
           ))
         )}
       </ScrollView>

@@ -1,8 +1,11 @@
+import { NameForm } from '@/components/NameForm';
 import { Body, Button, Screen } from '@/components/ui';
+import { apiDelete } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { Switch, View } from 'react-native';
 import { theme } from '@/theme';
 import { BOOKIE_LABELS, type Bookie } from '@codedrop/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 
 const label = (b: string) => BOOKIE_LABELS[b as Bookie] ?? b;
@@ -11,10 +14,19 @@ export default function Settings() {
   const lowData = useSession((s) => s.lowData);
   const setLowData = useSession((s) => s.setLowData);
   const user = useSession((s) => s.user);
+  const qc = useQueryClient();
+  const unblock = useMutation({
+    mutationFn: () => apiDelete('/me/blocks'),
+    onSuccess: () => {
+      for (const key of ['rooms', 'room-messages']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
 
   return (
     <Screen>
-      <Body style={{ marginTop: 8 }}>
+      <Body style={{ marginTop: 8, marginBottom: 6 }}>Your name in chats and challenges</Body>
+      <NameForm />
+      <Body style={{ marginTop: 16 }}>
         Bookies: {user?.favouriteBookies?.length ? user.favouriteBookies.map(label).join(', ') : user?.mainBookie ? label(user.mainBookie) : '—'}
       </Body>
       <Body>Unit size: ₦{(user?.unitNaira ?? 1000).toLocaleString('en-NG')}</Body>
@@ -23,7 +35,14 @@ export default function Settings() {
         <Switch value={lowData} onValueChange={setLowData} thumbColor={theme.accent} />
       </View>
       <Body muted style={{ marginTop: 24 }}>Language: English. Pidgin is planned.</Body>
-      <View style={{ marginTop: 32 }}>
+      <View style={{ marginTop: 32, gap: 10 }}>
+        <Button
+          label={unblock.isSuccess ? 'Everyone unblocked' : 'Unblock everyone'}
+          variant="outline"
+          disabled={unblock.isPending || unblock.isSuccess}
+          onPress={() => unblock.mutate()}
+        />
+        {unblock.isError ? <Body style={{ color: theme.loss }}>{(unblock.error as Error).message}</Body> : null}
         <Button label="Delete account" variant="outline" onPress={() => router.push('/delete-account')} />
       </View>
     </Screen>

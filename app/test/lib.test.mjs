@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
 import { chanceInWords, kickoffDay } from '../src/lib/matchText.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
+import { ago, startsRun } from '../src/lib/rooms.ts';
 import { betText, startsIn } from '../src/lib/slipText.ts';
 import { readableOn, teamColor, teamInitials } from '../src/lib/teams.ts';
 import { bookieLink } from '@codedrop/shared';
@@ -106,4 +107,14 @@ test('kickoff days go by the calendar, not by 24 hours', () => {
   assert.equal(kickoffDay(new Date(2026, 11, 22, 23, 45).toISOString(), late), 'Today');
   assert.equal(kickoffDay(new Date(2026, 11, 23, 0, 30).toISOString(), late), 'Tomorrow');
   assert.equal(kickoffDay(new Date(2026, 11, 26, 13, 0).toISOString(), late), 'Sat 26 Dec');
+});
+
+test('chat names show once per run, and again after a gap or another person', () => {
+  const at = (author, mins) => ({ author, createdAt: new Date(mins * 60_000).toISOString() });
+  assert.deepEqual(
+    [startsRun(at('a', 0)), startsRun(at('a', 5), at('a', 0)), startsRun(at('a', 6), at('a', 0)), startsRun(at('b', 1), at('a', 0))],
+    [true, false, true, true],
+  );
+  const since = (mins) => ago(new Date(0).toISOString(), mins * 60_000);
+  assert.deepEqual([since(-1), since(0), since(59), since(60), since(1439), since(1440)], ['now', 'now', '59m', '1h', '23h', '1d']);
 });
