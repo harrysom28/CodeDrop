@@ -17,7 +17,7 @@ export function filterRoomMessage(text: string): { ok: true } | { ok: false; rea
   if (trimmed.length > 500) return { ok: false, reason: 'Max 500 characters' };
   for (const re of BLOCKED) {
     if (re.test(trimmed)) {
-      return { ok: false, reason: 'Message blocked by room rules' };
+      return { ok: false, reason: "Phone numbers, outside group links and 'sure odds' or 'fixed match' talk aren't allowed here" };
     }
   }
   return { ok: true };
