@@ -27,6 +27,16 @@ async function withServer(fn: (call: Call) => Promise<void>) {
   }
 }
 
+test('an account that no longer exists is told apart from one that skipped the age step', async () => {
+  const gone = '00000000-0000-4000-8000-000000000001';
+  const minor = (await createUser({ over18_confirmed: false })).id;
+  await withServer(async (call) => {
+    for (const id of [gone, minor]) assert.equal((await call('GET', '/rooms', id)).body.code, 'age_unconfirmed');
+    assert.equal((await call('GET', '/me', gone)).status, 404);
+    assert.equal((await call('GET', '/me', minor)).body.over18Confirmed, false);
+  });
+});
+
 const LEGS = JSON.stringify([
   { eventId: 'e', homeTeam: 'A', awayTeam: 'B', market: '1X2', selection: 'Home', odds: 2, kickoff: new Date(Date.now() + 5 * 3600_000) },
 ]);

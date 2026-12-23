@@ -11,6 +11,12 @@ export class ApiError extends Error {
   }
 }
 
+let onAgeUnconfirmed: () => void = () => undefined;
+/** Runs when the server says this account hasn't confirmed its age, whatever the phone remembers. */
+export function setAgeUnconfirmedHandler(fn: () => void) {
+  onAgeUnconfirmed = fn;
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     accept: 'application/json',
@@ -25,7 +31,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(0, 'No connection');
   }
   if (res.status === 204) return undefined as T;
-  const json = (await res.json().catch(() => ({}))) as { error?: string };
+  const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+  if (json.code === 'age_unconfirmed') onAgeUnconfirmed();
   if (!res.ok) throw new ApiError(res.status, json.error ?? `Request failed (${res.status})`);
   return json as T;
 }
