@@ -38,6 +38,7 @@ export const OnboardingBody = z
 export const PatchMeBody = z.object({
   handle: z.string().trim().min(3).max(20).optional(),
   displayName: z.string().trim().min(1).max(60).optional(),
+  favouriteBookies: z.array(BookieSchema).min(1).max(BOOKIES.length).optional(),
 });
 
 export const UserSchema = z.object({
