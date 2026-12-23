@@ -12,8 +12,7 @@ export default function OnboardingLayout() {
         headerShadowVisible: false,
       }}
     >
-      <Stack.Screen name="age" options={{ title: 'Your age' }} />
-      <Stack.Screen name="bookie" options={{ title: 'Bookies' }} />
+      <Stack.Screen name="age" options={{ title: 'Almost there', headerBackVisible: false }} />
     </Stack>
   );
 }

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
 import { chanceInWords, kickoffDay, opponentStake } from '../src/lib/matchText.ts';
+import { readEmailCode, resendWait, waitingFor } from '../src/lib/emailCode.ts';
 import { pathOf } from '../src/lib/pendingLink.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
 import { ago, startsRun } from '../src/lib/rooms.ts';
@@ -127,4 +128,18 @@ test('the stake preview matches what the server charges', () => {
 test('a held link keeps only its in-app path', () => {
   const links = ['codedrop://challenge/1', 'exp://127.0.0.1:8081/--/play?x=1', 'exp://127.0.0.1:8081/--', '/match/2', 'play', 'codedrop://'];
   assert.deepEqual(links.map(pathOf), ['/challenge/1', '/play?x=1', '/', '/match/2', '/play', '/']);
+});
+
+test('a sign-in code is found in a copied email, and only there', () => {
+  assert.equal(readEmailCode('Your CodeDrop code is 482913. It lasts an hour.'), '482913');
+  assert.equal(readEmailCode(' 12345678 '), '12345678');
+  for (const text of ['', '12345', '12345678901', 'SPORTY9']) assert.equal(readEmailCode(text), null);
+});
+
+test('reopening the app returns to the code screen while the code still works', () => {
+  const sent = { email: 'a@b.com', at: 1_000_000 };
+  assert.equal(waitingFor(sent, sent.at + 5 * 60_000), 'a@b.com');
+  assert.equal(waitingFor(sent, sent.at + 61 * 60_000), null);
+  assert.equal(waitingFor(null), null);
+  assert.deepEqual([0, 20_000, 90_000].map((ms) => resendWait(sent, sent.at + ms)), [60, 40, 0]);
 });

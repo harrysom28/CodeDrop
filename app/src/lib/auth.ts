@@ -45,6 +45,7 @@ export async function sendEmailCode(rawEmail: string): Promise<'code_sent' | 'si
   }
   const { error } = await requireClient().auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
   if (error) throw error;
+  useSession.getState().setCodeSent({ email, at: Date.now() });
   return 'code_sent';
 }
 
@@ -54,9 +55,11 @@ export async function verifyEmailCode(email: string, token: string) {
   const { data } = await sb.auth.getSession();
   if (data.session?.user.email !== email.trim().toLowerCase()) {
     const { error } = await sb.auth.verifyOtp({ email: email.trim().toLowerCase(), token, type: 'email' });
+    if (error?.code === 'otp_expired') throw new Error('That code is wrong or has expired. Use the one in the latest email, or get a new one.');
     if (error) throw error;
   }
   await loadProfile();
+  useSession.getState().setCodeSent(null);
 }
 
 /** Returns false when the person closes the browser without finishing. */
