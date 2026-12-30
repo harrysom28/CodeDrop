@@ -19,12 +19,12 @@ const now = () => Date.now();
 /** A tiny API-Football: one league, with games that tests can finish or move. */
 function fakeApi() {
   const TEAMS = ['Arsenal', 'Chelsea', 'Everton', 'Leeds', 'Fulham', 'Brighton'];
-  const row = (id: number, home: string, away: string, at: number, status = 'NS', score?: [number, number]) => ({
+  const row = (id: number, home: string, away: string, at: number, status = 'NS', score?: [number, number], half?: [number, number]) => ({
     fixture: { id, timestamp: Math.round(at / 1000), status: { short: status } },
     league: { name: 'Premier League', country: 'England' },
     teams: { home: { name: home }, away: { name: away } },
     goals: { home: score?.[0] ?? null, away: score?.[1] ?? null },
-    score: { fulltime: { home: score?.[0] ?? null, away: score?.[1] ?? null } },
+    score: { halftime: { home: half?.[0] ?? null, away: half?.[1] ?? null }, fulltime: { home: score?.[0] ?? null, away: score?.[1] ?? null } },
   });
   const past = Array.from({ length: 30 }, (_, i) =>
     row(1000 + i, TEAMS[i % 6]!, TEAMS[(i + 1 + (i % 4)) % 6]!, now() - (i + 2) * 48 * HOUR, 'FT', [i % 3, i % 2]),
@@ -36,7 +36,14 @@ function fakeApi() {
     fixture: { id },
     bookmakers: [
       { bets: [{ id: 1, values: [{ value: 'Home', odd: home }, { value: 'Draw', odd: '4.00' }, { value: 'Away', odd: '6.00' }] }] },
-      { bets: [{ id: 5, values: [{ value: 'Over 2.5', odd: '1.90' }, { value: 'Under 2.5', odd: '1.90' }] }] },
+      {
+        bets: [
+          { id: 5, values: [{ value: 'Over 2.5', odd: '1.90' }, { value: 'Under 2.5', odd: '1.90' }] },
+          { id: 8, values: [{ value: 'Yes', odd: '1.80' }, { value: 'No', odd: '2.00' }] },
+          { id: 13, values: [{ value: 'Home', odd: '2.20' }, { value: 'Draw', odd: '2.30' }, { value: 'Away', odd: '6.00' }] },
+          { id: 7, values: ['Home', 'Draw', 'Away'].flatMap((a) => ['Home', 'Draw', 'Away'].map((b) => ({ value: `${a}/${b}`, odd: '7.00' }))) },
+        ],
+      },
     ],
   });
   const feed = apiFootballFeed({
@@ -57,7 +64,7 @@ function fakeApi() {
     feed,
     calls,
     fail: (v: boolean) => (down = v),
-    finish: (i: number, h: number, a: number) => Object.assign(games[i]!, row(i + 1, games[i]!.teams.home.name, games[i]!.teams.away.name, games[i]!.fixture.timestamp * 1000, 'FT', [h, a])),
+    finish: (i: number, h: number, a: number, half?: [number, number]) => Object.assign(games[i]!, row(i + 1, games[i]!.teams.home.name, games[i]!.teams.away.name, games[i]!.fixture.timestamp * 1000, 'FT', [h, a], half)),
     postpone: (i: number) => (games[i]!.fixture.status.short = 'PST'),
     move: (i: number, at: number) => (games[i]!.fixture.timestamp = Math.round(at / 1000)),
   };
@@ -131,9 +138,9 @@ test('match pages count what public slips picked, and never reveal subscriber-on
 test('points: a welcome once, a daily top-up once a day, and nothing for signed-out people', async () => {
   const u = (await createUser()).id;
   await withServer(async (call) => {
-    assert.deepEqual((await call('GET', '/me/points', u)).body, { balance: 1000, dailyReady: true });
+    assert.deepEqual((await call('GET', '/me/points', u)).body, { currency: 'points', balance: 1000, dailyReady: true });
     await Promise.all([1, 2, 3].map(() => call('POST', '/me/points/daily', u)));
-    assert.deepEqual((await call('GET', '/me/points', u)).body, { balance: 1100, dailyReady: false });
+    assert.deepEqual((await call('GET', '/me/points', u)).body, { currency: 'points', balance: 1100, dailyReady: false });
     assert.equal((await call('GET', '/me/points')).status, 401);
   });
   await assert.rejects(sqlAs('authenticated', 'select * from points_accounts'), /permission denied/);
@@ -383,5 +390,36 @@ test('an open challenge can be posted once in its match chat, and the card follo
     const sides = [];
     for (const as of [ada, obi, kachi]) sides.push([(await card(as)).result, (await card(as)).taken]);
     assert.deepEqual(sides, [['won', false], ['lost', true], [null, false]], 'someone only looking is on neither side');
+  });
+});
+
+test('the list shows the main bets, the match page all of them, and half-time bets settle on the half-time score', async () => {
+  const api = fakeApi();
+  await refreshMatches(api.feed);
+  const u = (await createUser()).id;
+  const [one, two] = [await idOf(1), await idOf(2)];
+  await withServer(async (call) => {
+    const [listed] = (await call('GET', '/matches')).body.items;
+    const all = (await call('GET', `/matches/${one}`)).body.options as Array<{ market: string }>;
+    assert.equal(listed.bets, all.length);
+    assert.ok(listed.options.some((o: any) => o.market === 'Both Teams to Score'));
+    assert.ok(!listed.options.some((o: any) => o.market === 'Half-time/Full-time') && all.some((o) => o.market === 'Half-time/Full-time'));
+    const prices = (await call('GET', `/matches/prices?ids=${one},nonsense`)).body.items;
+    assert.deepEqual([prices.length, prices[0].options.length], [1, all.length]);
+
+    const place = (fixtureId: string, market: string, selection: string) =>
+      call('POST', '/me/wagers', u, { legs: [{ fixtureId, market, selection }], stake: 100, odds: 1 });
+    for (const [market, selection] of [['1st Half Result', 'Draw'], ['Half-time/Full-time', 'Draw/Home'], ['Draw No Bet', 'Away']]) {
+      assert.equal((await place(one, market!, selection!)).status, 201, market);
+    }
+    assert.equal((await place(two, '1st Half Result', 'Home')).status, 201);
+    await playGames();
+    api.finish(0, 2, 1, [1, 1]);
+    api.finish(1, 1, 0);
+    await settleMatches(api.feed);
+    assert.equal(await balance(u), 600 + 230 + 700);
+    await sql(`update fixtures set kickoff = kickoff - interval '3 days'`);
+    await settleMatches(api.feed);
+    assert.equal(await balance(u), 600 + 230 + 700 + 100, 'no half-time score ever came, so the stake goes back');
   });
 });

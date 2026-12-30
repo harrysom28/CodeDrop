@@ -9,6 +9,7 @@ Items that need a credential, a human decision, or a captured response before th
 - [x] Apply, in this order, `supabase/migrations/20261222120000_email_auth_and_atomic_ops.sql` and `20261222130000_account_deletion_totals_subscribe.sql` (SQL Editor or `supabase db push`). The server needs both.
 - [x] Applied `supabase/migrations/20261222140000_code_queue.sql` (saved-codes queue).
 - [ ] Apply, in this order: `20261222150000_channel_claims_opt_out.sql`, `20261222160000_play_limits.sql`, `20261222170000_edits_and_credit.sql`. The server needs all three.
+- [ ] Apply `supabase/migrations/20261228120000_more_bets_and_naira.sql` before running this version of the server. It is needed even with naira off.
 - [ ] Email sign-in: set the two email templates and custom SMTP, as described in `supabase/README.md`, then flip `AUTH_MODE=supabase` and `EXPO_PUBLIC_AUTH_MODE=supabase`.
 - [ ] Optional: enable Google (and Apple, for iOS) in Supabase Auth, then set `EXPO_PUBLIC_AUTH_PROVIDERS`.
 - [x] Old Mongo database: the 7 channels were copied over; it held no users or picks.
@@ -23,7 +24,8 @@ Items that need a credential, a human decision, or a captured response before th
 
 ## Payments / subscriptions
 - [ ] Paystack secret + webhook secret (`rawBody` HMAC verification is now wired).
-- [ ] Paystack transfer recipient + account-name resolution for withdrawals. Until this works, anyone with a wallet balance can't delete their account, so build it before taking payments.
+- [ ] Paystack transfers and account-name checks for withdrawals are built, but have only run against a stand-in. Try them with Paystack test keys: turn on `transfer.*` webhooks and turn off the transfer OTP.
+- [ ] Naira betting (`MONEY_PLAY_ENABLED`, off by default). Before turning it on: betting licence, Paystack keys, a working ID check (below), and enough money in the Paystack balance to pay winners. Each withdrawal needs an admin to approve it (`/admin/withdrawals`).
 - [ ] **Legal review of tipster subscriptions** before `SUBSCRIPTIONS_ENABLED=true`.
 
 ## ID verification

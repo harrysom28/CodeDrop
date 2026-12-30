@@ -18,7 +18,7 @@ export interface ApiFootballFixture {
   teams: { home: { name: string }; away: { name: string } };
   /** Includes extra time, so only usable for games that ended in 90 minutes. */
   goals: Goals;
-  score?: { fulltime?: Goals };
+  score?: { halftime?: Goals; fulltime?: Goals };
 }
 
 export type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => Promise<{

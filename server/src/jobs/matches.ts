@@ -9,7 +9,7 @@ import {
   type MarketOdds,
   type Option,
 } from '../core/forecast.js';
-import { settleMarket } from '../core/markets.js';
+import { settleOption } from '../core/houseMarkets.js';
 import type { LegResult } from '../core/types.js';
 import { settlePointsPlays } from '../services/points.js';
 import type { FeedMatch, MatchFeed } from '../services/results/matchFeed.js';
@@ -76,7 +76,7 @@ async function refreshLeague(feed: MatchFeed, league: number, now: Date): Promis
       home_team: m.homeTeam,
       away_team: m.awayTeam,
       kickoff: m.kickoff.toISOString(),
-      odds: price ?? null,
+      odds: price ? { ...price, extra: undefined } : null,
       options,
       form: { home: recentForm(m.homeTeam, history, now), away: recentForm(m.awayTeam, history, now) },
       pick: bestPick(options) ?? null,
@@ -134,12 +134,13 @@ export async function settleMatches(feed: MatchFeed, now = new Date()) {
       const late = now.getTime() - kickoff >= VOID_AFTER_MS;
       if (m.status === 'finished') {
         const pick = row.pick as Option | null;
-        const score = { home: m.homeGoals!, away: m.awayGoals!, finished: true };
-        const pickResult: LegResult = pick ? settleMarket(pick.market, pick.selection, score) : 'void';
+        const score = { home: m.homeGoals!, away: m.awayGoals!, halfTime: m.halfTime };
+        const pickResult: LegResult = pick ? settleOption(pick.market, pick.selection, score) : 'void';
         unwrap(
           await sb
             .from('fixtures')
-            .update({ status: 'finished', home_goals: score.home, away_goals: score.away, pick_result: pickResult })
+            .update({ status: 'finished', home_goals: score.home, away_goals: score.away,
+              ht_home_goals: score.halfTime?.home ?? null, ht_away_goals: score.halfTime?.away ?? null, pick_result: pickResult })
             .eq('id', row.id)
             .eq('status', 'scheduled'),
           'fixture finish',

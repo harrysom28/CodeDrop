@@ -1,21 +1,34 @@
 import type { Option } from '../core/forecast.js';
-import { settleMarket } from '../core/markets.js';
+import { moneyPlay } from '../config.js';
+import { settleOption } from '../core/houseMarkets.js';
 import type { LegResult } from '../core/types.js';
 import { HttpError } from '../errors.js';
 import { fetchAll, getSupabase, isUuid, unwrap } from '../supabase.js';
+import { balanceOf, userAccount } from './ledger.js';
 import { fixtureById, mapFixture, type Fixture } from './matches.js';
 import { enqueueNotification } from './notifications.js';
+import { rethrowStakeLimit } from './playLimits.js';
+import { VOID_AFTER_MS } from './results/apiFootball.js';
 
 /**
- * Points: play money for bets against the house and challenges between members. They can't be cashed out,
- * sent to someone or swapped for a prize, and must stay that way without a betting licence.
+ * Bets against the house and challenges between members, in one of two currencies. The server runs one at a time.
+ *
+ * Points are play money. They can't be cashed out, sent to someone or swapped for a prize, and must stay
+ * that way without a betting licence. Naira comes from the wallet, one naira to the point, and is only used
+ * when MONEY_PLAY_ENABLED is on. A bet is always settled in the currency it was placed in, and points never
+ * become naira.
  */
+
+export type Currency = 'points' | 'naira';
+export const currency = (): Currency => (moneyPlay() ? 'naira' : 'points');
+const inWords = (n: number, c: Currency) => (c === 'naira' ? `₦${n.toLocaleString('en-NG')}` : `${n} points`);
 
 export const MIN_STAKE = 10;
 export const MAX_STAKE = 5_000;
 export const MAX_PAYOUT = 250_000;
 
 const REFUSALS: Record<string, [number, string, string]> = {
+  P0002: [409, "You don't have enough in your wallet for that", 'not_enough_money'],
   P0010: [409, "You don't have enough points for that", 'not_enough_points'],
   P0011: [409, 'That game has already started', 'game_started'],
   P0012: [409, 'Someone else took this challenge, or it was withdrawn', 'challenge_taken'],
@@ -29,16 +42,22 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await getSupabase().rpc(fn, args);
   const refused = error?.code ? REFUSALS[error.code] : undefined;
   if (refused) throw new HttpError(...refused);
+  rethrowStakeLimit(error);
   if (error) throw new Error(`${fn}: ${error.message}`);
   return data as T;
 }
 
 export async function pointsStatus(userId: string) {
+  if (moneyPlay()) {
+    // Nothing is given away: free points would have to be paid out in cash.
+    return { currency: currency(), balance: Math.floor(await balanceOf(userAccount(userId))), dailyReady: false };
+  }
   const [s] = await call<Array<{ balance: number; daily_ready: boolean }>>('points_status', { p_user_id: userId });
-  return { balance: s!.balance, dailyReady: s!.daily_ready };
+  return { currency: currency(), balance: s!.balance, dailyReady: s!.daily_ready };
 }
 
 export async function claimDaily(userId: string) {
+  if (moneyPlay()) throw new HttpError(409, 'There are no free points while you play in naira', 'money_on');
   await call('points_daily', { p_user_id: userId });
   return pointsStatus(userId);
 }
@@ -67,8 +86,9 @@ interface WagerLeg extends Option {
   result: LegResult;
 }
 
+/** Whole units, rounded down, with the same allowance as roundOdds: 100 at 2.30 pays 230, not 229. */
 const payoutOf = (stake: number, legs: Array<{ odds: number }>) =>
-  Math.min(MAX_PAYOUT, Math.floor(stake * legs.reduce((a, l) => a * l.odds, 1)));
+  Math.min(MAX_PAYOUT, Math.floor(stake * legs.reduce((a, l) => a * l.odds, 1) + 1e-6));
 
 /** Prices come from our own record of the game, never the phone. `odds` is only what the person was shown. */
 export async function placeWager(userId: string, input: { legs: WantedPick[]; stake: number; odds: number }) {
@@ -92,7 +112,7 @@ export async function placeWager(userId: string, input: { legs: WantedPick[]; st
   });
   const odds = Math.round(legs.reduce((a, l) => a * l.odds, 1) * 100) / 100;
   if (odds < input.odds - 0.005) throw new HttpError(409, `The odds are now ${odds.toFixed(2)}. Check and place it again.`, 'odds_changed');
-  const id = await call<string>('place_wager', { p_user_id: userId, p_legs: legs, p_stake: input.stake, p_odds: odds });
+  const id = await call<string>('place_wager', { p_user_id: userId, p_legs: legs, p_stake: input.stake, p_odds: odds, p_currency: currency() });
   return { id, odds, stake: input.stake, toReturn: payoutOf(input.stake, legs) };
 }
 
@@ -111,7 +131,7 @@ export async function createChallenge(userId: string, input: WantedPick & { stak
   if (input.invitedId === userId) throw new HttpError(400, "You can't challenge yourself");
   const name = input.invitedId ? await handleOf(userId) : null;
   if (input.invitedId && !name) throw new HttpError(409, 'Choose a name before you challenge someone', 'name_required');
-  if (theirs > MAX_STAKE) throw new HttpError(400, `They would have to put in ${theirs} points. Try a smaller amount.`);
+  if (theirs > MAX_STAKE) throw new HttpError(400, `They would have to put in ${inWords(theirs, currency())}. Try a smaller amount.`);
   const id = await call<string>('create_challenge', {
     p_user_id: userId,
     p_fixture_id: f.id,
@@ -121,6 +141,7 @@ export async function createChallenge(userId: string, input: WantedPick & { stak
     p_stake: input.stake,
     p_opponent_stake: theirs,
     p_invited_id: input.invitedId ?? null,
+    p_currency: currency(),
   });
   if (input.invitedId) {
     await enqueueNotification({
@@ -142,7 +163,7 @@ async function handleOf(userId: string): Promise<string | null> {
 
 export async function acceptChallenge(userId: string, id: string) {
   if (!isUuid(id)) throw new HttpError(404, 'Challenge not found');
-  const creator = await call<string>('accept_challenge', { p_id: id, p_user_id: userId });
+  const creator = await call<string>('accept_challenge', { p_id: id, p_user_id: userId, p_currency: currency() });
   await enqueueNotification({
     userId: creator,
     type: 'challenge',
@@ -163,7 +184,7 @@ export async function cancelChallenge(userId: string, id: string) {
       userId: c.creatorId,
       type: 'challenge',
       title: 'Challenge declined',
-      body: `${c.invited} passed on your challenge. Your points are back.`,
+      body: `${c.invited} passed on your challenge. Your stake is back.`,
       data: { challengeId: id },
     }).catch(() => undefined);
   }
@@ -193,6 +214,7 @@ function mapChallenge(r: Record<string, unknown>, viewer?: string) {
     invited: r.invited_id ? nameOf(r.invited as Person) : null,
     forMe: Boolean(viewer) && r.invited_id === viewer,
     opponent: r.opponent_id ? nameOf(r.opponent as Person) : null,
+    currency: r.currency as Currency,
     creatorStake: Number(r.creator_stake),
     opponentStake: Number(r.opponent_stake),
     mine,
@@ -208,7 +230,7 @@ function mapChallenge(r: Record<string, unknown>, viewer?: string) {
 /** Challenges this person can take, those meant for them first, and their own. Only on games that haven't started. */
 export async function openChallenges(viewer?: string, fixtureId?: string) {
   if (fixtureId !== undefined && !isUuid(fixtureId)) throw new HttpError(404, 'Match not found');
-  let q = getSupabase().from('challenges').select(CHALLENGE_COLUMNS).eq('status', 'open');
+  let q = getSupabase().from('challenges').select(CHALLENGE_COLUMNS).eq('status', 'open').eq('currency', currency());
   if (fixtureId) q = q.eq('fixture_id', fixtureId);
   q = viewer ? q.or(`invited_id.is.null,invited_id.eq.${viewer},creator_id.eq.${viewer}`) : q.is('invited_id', null);
   const rows = unwrap(await q.order('created_at', { ascending: false }).limit(100), 'open challenges') ?? [];
@@ -244,6 +266,7 @@ export async function myPlays(userId: string) {
     wagers: wagers.map((w) => ({
       id: String(w.id),
       legs: w.legs as WagerLeg[],
+      currency: w.currency as Currency,
       stake: Number(w.stake),
       odds: Number(w.odds),
       toReturn: payoutOf(Number(w.stake), w.legs as WagerLeg[]),
@@ -259,10 +282,12 @@ export async function myPlays(userId: string) {
 
 // ── Settling ─────────────────────────────────────────────────────────────────
 
-function outcome(f: Fixture, market: string, selection: string): LegResult {
+function outcome(f: Fixture, market: string, selection: string, now: Date): LegResult {
   if (f.status === 'void') return 'void';
   if (f.status !== 'finished') return 'pending';
-  return settleMarket(market, selection, { home: f.homeGoals!, away: f.awayGoals!, finished: true });
+  const result = settleOption(market, selection, { home: f.homeGoals!, away: f.awayGoals!, halfTime: f.halfTime ?? undefined });
+  // A half-time bet whose half-time score never arrived gets its stake back instead of waiting for ever.
+  return result === 'pending' && now.getTime() - Date.parse(f.kickoff) > VOID_AFTER_MS ? 'void' : result;
 }
 
 /** Pays out everything whose games are decided. Each payout can only happen once, so it is safe to repeat. */
@@ -293,12 +318,12 @@ export async function settlePointsPlays(now = new Date()) {
           if (f.status !== 'scheduled' || Date.parse(f.kickoff) <= now.getTime()) await call('cancel_challenge', { p_id: c.id });
           return;
         }
-        const result = outcome(f, String(c.market), String(c.selection));
+        const result = outcome(f, String(c.market), String(c.selection), now);
         if (result === 'pending' || !(await call<boolean>('settle_challenge', { p_id: c.id, p_result: result }))) return;
         settled++;
         const pot = Number(c.creator_stake) + Number(c.opponent_stake);
         const message = (won: boolean) =>
-          result === 'void' ? 'The game was called off. Your points are back.' : won ? `You won ${pot} points.` : 'This one went the other way.';
+          result === 'void' ? "This one didn't count. Your stake is back." : won ? `You won ${inWords(pot, c.currency as Currency)}.` : 'This one went the other way.';
         await tell(String(c.creator_id), `Challenge: ${f.homeTeam} vs ${f.awayTeam}`, message(result === 'won'));
         await tell(String(c.opponent_id), `Challenge: ${f.homeTeam} vs ${f.awayTeam}`, message(result === 'lost'));
       });
@@ -313,7 +338,7 @@ export async function settlePointsPlays(now = new Date()) {
     const games = await fixturesFor(rows.flatMap((r) => (r.legs as WagerLeg[]).map((l) => l.fixtureId)));
     for (const w of rows) {
       await attempt(`wager ${w.id}`, async () => {
-        const legs = (w.legs as WagerLeg[]).map((l) => ({ ...l, result: outcome(games.get(l.fixtureId)!, l.market, l.selection) }));
+        const legs = (w.legs as WagerLeg[]).map((l) => ({ ...l, result: outcome(games.get(l.fixtureId)!, l.market, l.selection, now) }));
         const live = legs.filter((l) => l.result !== 'void');
         const result = live.some((l) => l.result === 'lost')
           ? 'lost'
@@ -329,8 +354,12 @@ export async function settlePointsPlays(now = new Date()) {
         settled++;
         await tell(
           String(w.user_id),
-          `Points bet ${result}`,
-          result === 'won' ? `You won ${payout} points.` : result === 'void' ? 'Called off. Your points are back.' : `${stake} points lost.`,
+          `${w.currency === 'naira' ? 'Bet' : 'Points bet'} ${result === 'void' ? 'returned' : result}`,
+          result === 'won'
+            ? `It paid ${inWords(payout, w.currency as Currency)}.`
+            : result === 'void'
+              ? "It didn't count, so your stake is back."
+              : `${inWords(stake, w.currency as Currency)} lost.`,
         );
       });
     }
@@ -349,5 +378,5 @@ async function fixturesFor(ids: string[]): Promise<Map<string, Fixture>> {
 }
 
 export async function pointsInsights(days: number) {
-  return call<Record<string, unknown>>('points_insights', { p_days: days });
+  return call<Record<string, unknown>>('points_insights', { p_days: days, p_currency: currency() });
 }

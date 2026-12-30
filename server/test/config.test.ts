@@ -30,7 +30,14 @@ test('an empty value is unset, so a blank secret is never used as a key', () => 
 
 test('the money layer is off unless asked for', () => {
   const c = parseConfig(live);
-  assert.deepEqual([c.SUBSCRIPTIONS_ENABLED, c.ID_VERIFIER, c.PAYSTACK_SECRET_KEY], [false, 'none', undefined]);
+  assert.deepEqual([c.SUBSCRIPTIONS_ENABLED, c.MONEY_PLAY_ENABLED, c.ID_VERIFIER, c.PAYSTACK_SECRET_KEY], [false, false, 'none', undefined]);
+});
+
+test('naira betting refuses to start live unless money can come in and go back out', () => {
+  const on = { ...live, MONEY_PLAY_ENABLED: 'true' };
+  assert.throws(() => parseConfig(on), /PAYSTACK_SECRET_KEY, ID_VERIFIER/);
+  assert.throws(() => parseConfig({ ...on, PAYSTACK_SECRET_KEY: 'k' }), /ID_VERIFIER/);
+  assert.equal(parseConfig({ ...on, PAYSTACK_SECRET_KEY: 'k', ID_VERIFIER: 'dojah' }).MONEY_PLAY_ENABLED, true);
 });
 
 test('docker compose publishes to loopback only and always runs as production', () => {

@@ -27,6 +27,7 @@ export interface Fixture {
   status: 'scheduled' | 'finished' | 'void';
   homeGoals: number | null;
   awayGoals: number | null;
+  halfTime: { home: number; away: number } | null;
   odds: MarketOdds | null;
   options: Option[];
   form: { home?: FormGame[]; away?: FormGame[] };
@@ -46,6 +47,7 @@ export function mapFixture(r: Record<string, unknown>): Fixture {
     status: r.status as Fixture['status'],
     homeGoals: (r.home_goals as number | null) ?? null,
     awayGoals: (r.away_goals as number | null) ?? null,
+    halfTime: r.ht_home_goals == null ? null : { home: Number(r.ht_home_goals), away: Number(r.ht_away_goals) },
     odds: (r.odds as MarketOdds | null) ?? null,
     options: (r.options as Option[] | null) ?? [],
     form: (r.form as Fixture['form'] | null) ?? {},
@@ -54,6 +56,10 @@ export function mapFixture(r: Record<string, unknown>): Fixture {
     updatedAt: String(r.updated_at),
   };
 }
+
+/** Bet types shown in the match list. The rest come with a match's own page, which keeps the list light. */
+const LISTED = new Set(['1X2', 'Double Chance', 'Over/Under', 'Both Teams to Score', 'Draw No Bet', '1st Half Result']);
+export const listedOptions = (f: Pick<Fixture, 'options'>) => f.options.filter((o) => LISTED.has(o.market));
 
 export async function upcomingFixtures(now = new Date()): Promise<Fixture[]> {
   const rows = await fetchAll(
@@ -69,6 +75,17 @@ export async function upcomingFixtures(now = new Date()): Promise<Fixture[]> {
     'fixtures upcoming',
   );
   return rows.map(mapFixture);
+}
+
+/** Those of these games that haven't started. */
+export async function fixturesByIds(ids: string[]): Promise<Fixture[]> {
+  const wanted = ids.filter(isUuid);
+  if (!wanted.length) return [];
+  const rows = unwrap(
+    await getSupabase().from('fixtures').select('*').in('id', wanted).eq('status', 'scheduled').gt('kickoff', new Date().toISOString()),
+    'fixtures by id',
+  );
+  return (rows ?? []).map(mapFixture);
 }
 
 export async function fixtureById(id: string): Promise<Fixture> {

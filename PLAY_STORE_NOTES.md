@@ -1,5 +1,7 @@
 # Play Store listing notes
 
+These answers hold only while `MONEY_PLAY_ENABLED` is off. With naira betting on, CodeDrop takes real stakes: "not a bookmaker" and "no in-app staking" would be false, and Play's real-money gambling rules would apply.
+
 CodeDrop is **not a bookmaker**. Users copy booking codes into SportyBet / Bet9ja / etc. and stake there. Our in-app wallet is for tipster subscriptions and earnings only.
 
 ## Content rating (typical answers — confirm with Play Console)

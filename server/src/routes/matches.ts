@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { MAX_SLIP_LEGS } from '../core/forecast.js';
 import { requireAdmin, requireUser } from '../middleware/auth.js';
-import { agentRecord, buildSlip, matchDetail, upcomingFixtures } from '../services/matches.js';
+import { agentRecord, buildSlip, fixturesByIds, listedOptions, matchDetail, upcomingFixtures } from '../services/matches.js';
 import {
   acceptChallenge,
   cancelChallenge,
@@ -29,9 +29,16 @@ export function matchesRouter() {
   r.get('/matches', async (_req, res) => {
     const [items, record] = await Promise.all([upcomingFixtures(), agentRecord()]);
     res.json({
-      items: items.map(({ form: _form, odds, ...f }) => ({ ...f, pricedByBookies: Boolean(odds) })),
+      items: items.map(({ form: _form, odds, ...f }) => ({ ...f, options: listedOptions(f), bets: f.options.length, pricedByBookies: Boolean(odds) })),
       record,
     });
+  });
+
+  /** Today's prices for the games in someone's slip, with every bet type. */
+  r.get('/matches/prices', async (req, res) => {
+    const { ids } = z.object({ ids: z.string().max(400) }).parse(req.query);
+    const items = await fixturesByIds(ids.split(',').slice(0, MAX_SLIP_LEGS));
+    res.json({ items: items.map(({ form: _form, odds: _odds, ...f }) => f) });
   });
 
   r.get('/matches/slip', async (req, res) => {

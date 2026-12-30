@@ -1,4 +1,5 @@
 import type { MarketOdds, PlayedMatch } from '../../core/forecast.js';
+import { extraPrices } from '../../core/houseMarkets.js';
 import { regulationScore, CALLED_OFF, type ApiFootballFixture, type FetchLike } from './apiFootball.js';
 
 /** Real fixtures, results and bookmaker odds for the match agent, from API-Football. */
@@ -14,6 +15,7 @@ export interface FeedMatch {
   /** 90-minute goals, once finished. */
   homeGoals?: number;
   awayGoals?: number;
+  halfTime?: { home: number; away: number };
 }
 
 export interface MatchFeed {
@@ -64,12 +66,14 @@ export function averageOdds(row: OddsRow): MarketOdds | undefined {
     draw: at(results, 1),
     away: at(results, 2),
     ...(goals.length ? { over25: at(goals, 0), under25: at(goals, 1) } : {}),
+    extra: extraPrices(row.bookmakers),
   };
 }
 
 function toMatch(f: LeagueFixture): FeedMatch {
   const short = f.fixture.status.short;
   const score = regulationScore(f);
+  const half = f.score?.halftime;
   return {
     sourceId: `af:${f.fixture.id}`,
     league: f.league.name,
@@ -80,6 +84,7 @@ function toMatch(f: LeagueFixture): FeedMatch {
     status: score ? 'finished' : CALLED_OFF.has(short) ? 'called_off' : NOT_STARTED.has(short) ? 'scheduled' : 'started',
     homeGoals: score?.home,
     awayGoals: score?.away,
+    ...(score && half?.home != null && half.away != null ? { halfTime: { home: half.home, away: half.away } } : {}),
   };
 }
 

@@ -1,3 +1,5 @@
+import { extraOptions, roundOdds, type ExtraPrices } from './houseMarkets.js';
+
 /**
  * Match forecasts from real results and bookmaker odds.
  *
@@ -24,6 +26,8 @@ export interface MarketOdds {
   away: number;
   over25?: number;
   under25?: number;
+  /** Every other bet bookmakers price on the game. */
+  extra?: ExtraPrices;
 }
 
 export interface Chances {
@@ -163,7 +167,7 @@ export function blend(market: Partial<Chances>, model: Chances | undefined, weig
 }
 
 export interface Option {
-  market: '1X2' | 'Double Chance' | 'Over/Under';
+  market: string;
   selection: string;
   label: string;
   odds: number;
@@ -182,7 +186,7 @@ export function matchOptions(
   const out: Option[] = [];
   const add = (market: Option['market'], selection: string, label: string, chance: number | undefined, bookies?: number) => {
     if (!chance) return;
-    const price = Math.floor((bookies ?? (1 - HOUSE_MARGIN) / chance) * 100) / 100;
+    const price = roundOdds(bookies ?? (1 - HOUSE_MARGIN) / chance);
     if (price >= 1.02) out.push({ market, selection, label, odds: price, chance });
   };
   /** The price of covering both results: what splitting one stake between them would pay. */
@@ -193,17 +197,27 @@ export function matchOptions(
   add('1X2', 'Away', `${game.awayTeam} to win`, c.away, odds?.away);
   add('Double Chance', '1X', `${game.homeTeam} or draw`, both(c.home, c.draw), either(odds?.home, odds?.draw));
   add('Double Chance', 'X2', `${game.awayTeam} or draw`, both(c.away, c.draw), either(odds?.away, odds?.draw));
+  add('Double Chance', '12', `${game.homeTeam} or ${game.awayTeam} to win`, both(c.home, c.away), either(odds?.home, odds?.away));
+  // A draw gives the stake back, so the chance is out of the games that don't end level.
+  const decided = both(c.home, c.away);
+  const noDraw = (price?: number) => price && price * (1 - 1 / odds!.draw);
+  add('Draw No Bet', 'Home', `${game.homeTeam}, draw no bet`, decided && c.home! / decided, noDraw(odds?.home));
+  add('Draw No Bet', 'Away', `${game.awayTeam}, draw no bet`, decided && c.away! / decided, noDraw(odds?.away));
   add('Over/Under', 'Over 2.5', 'Over 2.5 goals', c.over25, odds?.over25);
   add('Over/Under', 'Under 2.5', 'Under 2.5 goals', c.under25, odds?.under25);
-  return out;
+  return [...out, ...extraOptions(game, odds?.extra ?? {})];
 }
 
 /** Shorter than this pays almost nothing for a real risk of losing the whole slip. */
 const MIN_PICK_ODDS = 1.2;
 
+/** What our own picks choose from. Fixed, so adding bet types never changes what our record measures. */
+const PICKED = new Set(['1X2|Home', '1X2|Draw', '1X2|Away', 'Double Chance|1X', 'Double Chance|X2', 'Over/Under|Over 2.5', 'Over/Under|Under 2.5']);
+const forPicks = (options: Option[]) => options.filter((o) => o.odds >= MIN_PICK_ODDS && PICKED.has(`${o.market}|${o.selection}`));
+
 /** The one pick we'd stand behind: the likeliest outcome that still pays something. */
 export function bestPick(options: Option[]): Option | undefined {
-  return options.filter((o) => o.odds >= MIN_PICK_ODDS).sort((a, b) => b.chance - a.chance)[0];
+  return forPicks(options).sort((a, b) => b.chance - a.chance)[0];
 }
 
 // ── Slips ────────────────────────────────────────────────────────────────────
@@ -250,7 +264,7 @@ export function slipForOdds(games: SlipGame[], target: number): Slip | undefined
   const cost = (o: Option) => Math.log(1 / o.chance) / Math.log(o.odds);
   const best = games
     .flatMap((g) => {
-      const o = g.options.filter((x) => x.odds >= MIN_PICK_ODDS && x.chance >= 0.4).sort((a, b) => cost(a) - cost(b))[0];
+      const o = forPicks(g.options).filter((x) => x.chance >= 0.4).sort((a, b) => cost(a) - cost(b))[0];
       return o ? [{ ...o, gameId: g.id }] : [];
     })
     .sort((a, b) => cost(a) - cost(b));

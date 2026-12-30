@@ -66,6 +66,11 @@ const Env = z.object({
     .string()
     .default('false')
     .transform((s) => s === 'true' || s === '1'),
+  /** Bets and challenges in naira from the wallet, with deposits and withdrawals. Needs a betting licence. */
+  MONEY_PLAY_ENABLED: z
+    .string()
+    .default('false')
+    .transform((s) => s === 'true' || s === '1'),
   PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(10_000).default(2000),
   /** Looks picks up again before kickoff to work out CLV. Uses a paid lookup per pick and kickoff. */
   ODDS_SNAPSHOTS_ENABLED: z
@@ -101,6 +106,11 @@ function missingInProduction(c: z.infer<typeof Env>): string[] {
   if (!c.SUPABASE_SECRET_KEY && !c.SUPABASE_SERVICE_ROLE_KEY) missing.push('SUPABASE_SECRET_KEY');
   if (!c.SUPABASE_PUBLISHABLE_KEY) missing.push('SUPABASE_PUBLISHABLE_KEY');
   if (c.AUTH_MODE !== 'supabase') missing.push('AUTH_MODE=supabase');
+  if (c.MONEY_PLAY_ENABLED) {
+    // Never take money that people couldn't then withdraw.
+    if (!c.PAYSTACK_SECRET_KEY) missing.push('PAYSTACK_SECRET_KEY');
+    if (c.ID_VERIFIER === 'none') missing.push('ID_VERIFIER');
+  }
   return missing;
 }
 
@@ -133,4 +143,16 @@ export function setAuthModeForTests(mode: Config['AUTH_MODE'] | undefined) {
 
 export function authMode(): Config['AUTH_MODE'] {
   return authModeOverride ?? config.AUTH_MODE;
+}
+
+/** Test-only override, as above. */
+let moneyPlayOverride: boolean | undefined;
+
+export function setMoneyPlayForTests(on: boolean | undefined) {
+  moneyPlayOverride = on;
+}
+
+/** Whether bets and challenges are in naira (true) or free points. */
+export function moneyPlay(): boolean {
+  return moneyPlayOverride ?? config.MONEY_PLAY_ENABLED;
 }

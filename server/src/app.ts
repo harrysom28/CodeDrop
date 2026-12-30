@@ -67,7 +67,7 @@ export function createApp(deps: { registry: ResolverRegistry }) {
   app.use('/rooms', strict);
 
   app.use(['/feed', '/picks', '/spotted', '/convert', '/rooms', '/matches', '/challenges'], playGate);
-  app.post(['/me/bets', '/me/subscriptions', '/me/points/daily', '/me/wagers'], playGate);
+  app.post(['/me/bets', '/me/subscriptions', '/me/points/daily', '/me/wagers', '/me/wallet/deposit'], playGate);
 
   app.get('/health', async (_req, res) => {
     const dbOk = await checkDbHealth();
