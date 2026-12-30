@@ -107,6 +107,12 @@ test('dev auth: onboarding, get me, patch handle', () =>
     assert.equal(patched.handle, 'tip_king');
     assert.equal(patched.displayName, 'Tip King');
 
+    const setBookies = (favouriteBookies: string[]) =>
+      fetch(`${base}/me`, { method: 'PATCH', headers, body: JSON.stringify({ favouriteBookies }) });
+    const changed = (await (await setBookies(['betking', 'bet9ja', 'betking'])).json()) as Record<string, unknown>;
+    assert.deepEqual([changed.favouriteBookies, changed.mainBookie, changed.handle], [['betking', 'bet9ja'], 'betking', 'tip_king']);
+    for (const bad of [[], ['nosuch']]) assert.equal((await setBookies(bad)).status, 400);
+
     const other = await createUser({ email: 'two@example.com' });
     const clash = await fetch(`${base}/me`, {
       method: 'PATCH',

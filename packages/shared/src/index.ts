@@ -38,6 +38,7 @@ export const OnboardingBody = z
 export const PatchMeBody = z.object({
   handle: z.string().trim().min(3).max(20).optional(),
   displayName: z.string().trim().min(1).max(60).optional(),
+  favouriteBookies: z.array(BookieSchema).min(1).max(BOOKIES.length).optional(),
 });
 
 export const UserSchema = z.object({
@@ -106,9 +107,9 @@ export const BOOKIE_LINKS: Record<Bookie, string> = {
   '22bet': 'https://22bet.ng/',
 };
 
-export function bookieLink(bookie: Bookie, code: string): string {
+export function bookieLink(bookie: Bookie, code?: string): string {
   const home = BOOKIE_LINKS[bookie];
-  return bookie === 'sportybet' ? `${home}?shareCode=${encodeURIComponent(code)}&c=ng` : home;
+  return code && bookie === 'sportybet' ? `${home}?shareCode=${encodeURIComponent(code)}&c=ng` : home;
 }
 
 export const RESPONSIBLE_GAMBLING_FOOTER = '18+ only. Bet with money you can afford to lose.';

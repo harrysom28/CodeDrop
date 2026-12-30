@@ -1,8 +1,9 @@
-import { apiGet, apiPost } from '@/lib/api';
+import { ApiError, apiGet, apiPost, setAgeUnconfirmedHandler } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { authMode, getSupabaseClient } from '@/lib/supabase';
 import type { ApiUser } from '@codedrop/shared';
 import * as Linking from 'expo-linking';
+import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { AppState } from 'react-native';
 
@@ -44,6 +45,7 @@ export async function sendEmailCode(rawEmail: string): Promise<'code_sent' | 'si
   }
   const { error } = await requireClient().auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
   if (error) throw error;
+  useSession.getState().setCodeSent({ email, at: Date.now() });
   return 'code_sent';
 }
 
@@ -53,9 +55,11 @@ export async function verifyEmailCode(email: string, token: string) {
   const { data } = await sb.auth.getSession();
   if (data.session?.user.email !== email.trim().toLowerCase()) {
     const { error } = await sb.auth.verifyOtp({ email: email.trim().toLowerCase(), token, type: 'email' });
+    if (error?.code === 'otp_expired') throw new Error('That code is wrong or has expired. Use the one in the latest email, or get a new one.');
     if (error) throw error;
   }
   await loadProfile();
+  useSession.getState().setCodeSent(null);
 }
 
 /** Returns false when the person closes the browser without finishing. */
@@ -89,16 +93,50 @@ export async function signOut() {
 }
 
 /**
+ * Go to an onboarding step because the account changed under an open screen. Call it right beside the
+ * session change: leaving it to the route guards alone sends the navigator into an endless loop.
+ */
+function goTo(step: '/(onboarding)/email' | '/(onboarding)/age') {
+  try {
+    router.replace(step);
+  } catch {
+    // The app is still starting, so nothing is open yet and the first screen will choose correctly.
+  }
+}
+
+let rechecking = false;
+/** The saved profile is out of date. Reload it so the guards show the age step, or sign-in if the account is gone. */
+async function recheckProfile() {
+  if (rechecking) return;
+  rechecking = true;
+  try {
+    const user = await apiGet<ApiUser>('/me');
+    useSession.getState().setSession({ userId: user.id, user });
+    if (!user.over18Confirmed) goTo('/(onboarding)/age');
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      await signOut();
+      goTo('/(onboarding)/email');
+    }
+  } finally {
+    rechecking = false;
+  }
+}
+
+/**
  * Keep our stored profile in step with Supabase: when its session is missing or can't be
  * refreshed, sign out here too. Call after the local session store has loaded.
  */
 export function startAuthSync(): () => void {
+  setAgeUnconfirmedHandler(() => void recheckProfile());
   const sb = authMode === 'supabase' ? getSupabaseClient() : null;
   if (!sb) return () => undefined;
 
   const { data } = sb.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT' || (event === 'INITIAL_SESSION' && !session)) {
+      const wasSignedIn = Boolean(useSession.getState().userId);
       useSession.getState().signOut();
+      if (wasSignedIn) goTo('/(onboarding)/email');
     }
   });
   const appState = AppState.addEventListener('change', (state) => {

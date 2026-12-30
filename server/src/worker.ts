@@ -3,10 +3,12 @@ import pino from 'pino';
 import { config } from './config.js';
 import { connectDb, supabaseSpottedStore } from './db.js';
 import { runAnchoring } from './jobs/anchor.js';
+import { refreshMatches, settleMatches } from './jobs/matches.js';
 import { runSettlement } from './jobs/settle.js';
 import { purgeDeletedLogins } from './services/account.js';
 import { createDecoder, purgeFoundCodes } from './services/codeQueue.js';
 import { snapshotOpenPickOdds } from './services/oddsSnapshots.js';
+import { apiFootballFeed } from './services/results/matchFeed.js';
 import { buildResultsProvider } from './services/results/index.js';
 import { buildRegistry } from './services/resolvers.js';
 import { settleEscrowMonth } from './services/subscriptions.js';
@@ -58,6 +60,25 @@ cron.schedule('*/10 * * * *', () =>
     log.info(out, 'anchoring');
   }),
 );
+
+if (config.API_FOOTBALL_KEY) {
+  const feed = apiFootballFeed({ apiKey: config.API_FOOTBALL_KEY, leagues: config.MATCH_LEAGUES });
+  const refresh = () =>
+    guarded('matches', async () => {
+      const out = await refreshMatches(feed);
+      if (out.failed) log.error(out, 'some leagues could not be refreshed');
+      else log.info(out, 'matches refreshed');
+    });
+  refresh();
+  cron.schedule('15 */3 * * *', refresh);
+  cron.schedule('5-59/10 * * * *', () =>
+    guarded('match_results', async () => {
+      const out = await settleMatches(feed);
+      if (out.failed) log.error(out, 'match settlement finished with failures');
+      else log.info(out, 'match settlement');
+    }),
+  );
+}
 
 cron.schedule('40 * * * *', () => guarded('found_codes_purge', () => purgeFoundCodes()));
 

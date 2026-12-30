@@ -86,6 +86,8 @@ export async function transfer(input: {
     p_allow_overdraft: Boolean(input.allowOverdraft),
   });
   if (error) {
+    // The same transfer was made at the same moment by someone else, such as a webhook. It is done, once.
+    if (input.idempotencyKey && error.code === '23505') return;
     if (error.message.includes('Insufficient balance') || error.code === 'P0002') {
       throw new HttpError(402, 'Insufficient balance');
     }

@@ -1,5 +1,6 @@
 import { Body, Button, Title } from '@/components/ui';
 import { apiPost } from '@/lib/api';
+import { useCurrency } from '@/lib/matches';
 import { PLAY_STATUS, usePlayStatus, type PlayStatus } from '@/lib/play';
 import { theme } from '@/theme';
 import { useQueryClient } from '@tanstack/react-query';
@@ -16,6 +17,7 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-NG', { dateStyle:
 const naira = (n: number) => `₦${n.toLocaleString('en-NG')}`;
 
 function LimitField({
+  first,
   title,
   about,
   label,
@@ -24,6 +26,7 @@ function LimitField({
   format,
   onSave,
 }: {
+  first?: boolean;
   title: string;
   about: string;
   label: string;
@@ -55,7 +58,7 @@ function LimitField({
   }
 
   return (
-    <View style={{ marginTop: 28 }}>
+    <View style={{ marginTop: first ? 0 : 28 }}>
       <Title style={{ fontSize: 18 }}>{title}</Title>
       <Body style={{ marginTop: 4 }}>{about}</Body>
       {pending ? (
@@ -84,7 +87,7 @@ function LimitField({
       />
       {error ? <Body style={{ color: theme.loss, marginTop: 8 }}>{error}</Body> : null}
       <View style={{ marginTop: 8 }}>
-        <Button label={busy ? 'Saving' : 'Save'} accessibilityLabel={`Save ${label}`} disabled={busy} onPress={() => void save()} />
+        <Button label={busy ? 'Saving' : 'Save'} variant="outline" accessibilityLabel={`Save ${label}`} disabled={busy} onPress={() => void save()} />
       </View>
     </View>
   );
@@ -93,6 +96,7 @@ function LimitField({
 export function PlayLimits() {
   const qc = useQueryClient();
   const status = usePlayStatus();
+  const { currency } = useCurrency();
   const [confirming, setConfirming] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const s = status.data;
@@ -105,8 +109,9 @@ export function PlayLimits() {
   return (
     <>
       <LimitField
+        first
         title="Weekly stake limit"
-        about={`Counts stakes you track here, not bets you place without tracking. ${naira(s.stakedThisWeekNaira)} in the last 7 days.`}
+        about={`${currency === 'naira' ? 'Counts naira you stake here and bets you track.' : 'Counts stakes you track here, not bets you place without tracking.'} ${naira(s.stakedThisWeekNaira)} in the last 7 days.`}
         label="weekly stake limit in naira"
         current={s.weeklyStakeNaira}
         pending={s.pending.weeklyStakeNaira}

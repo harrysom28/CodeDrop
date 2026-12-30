@@ -53,7 +53,7 @@ Auth: `AUTH_MODE=dev` → send `x-user-id: <user UUID>`. `AUTH_MODE=supabase` �
 | PATCH | `/me` | `{handle?, displayName?}` — handle is unique `[a-z0-9_]{3,20}` |
 | DELETE | `/me` | Delete the account: erases personal data and login, keeps locked picks without a name |
 | GET | `/account/delete` | Public web page to delete an account without the app |
-| POST | `/convert` | `{code, from, to}` — resolve slip; per-leg availability on target (auth required) |
+| POST | `/convert` | `{code, from, to}` — reads the slip so its legs can be added on the target by hand; no bookie can create a code yet (auth required) |
 | GET | `/me/play` | Break, time and stake limits, and whether betting screens are blocked |
 | POST | `/me/activity` | App check-in, once a minute while open; counts today's time |
 | POST | `/me/play-limits` | `{weeklyStakeNaira?, dailyMinutes?}` — tightening is instant, loosening takes 24h |

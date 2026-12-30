@@ -7,7 +7,7 @@ export function TabIcon({
   name,
   focused,
 }: {
-  name: 'feed' | 'rooms' | 'leaders' | 'convert' | 'me';
+  name: 'feed' | 'rooms' | 'play' | 'convert' | 'me';
   focused: boolean;
 }) {
   const c = focused ? theme.accent : theme.textMuted;
@@ -29,12 +29,11 @@ export function TabIcon({
       </Svg>
     );
   }
-  if (name === 'leaders') {
+  if (name === 'play') {
     return (
-      <Svg {...props} accessibilityLabel="Leaders">
-        <Path d="M7 9h10l-.8 8.2A2 2 0 0 1 14.2 19H9.8a2 2 0 0 1-2-1.8L7 9Z" {...stroke} />
-        <Path d="M7 9 5 6h4l3 3 3-3h4l-2 3" {...stroke} />
-        <Path d="M10 16h4" {...stroke} />
+      <Svg {...props} accessibilityLabel="Play">
+        <Circle cx="12" cy="12" r="8" {...stroke} />
+        <Path d="m12 8.8 3.1 2.2-1.2 3.6h-3.8L8.9 11 12 8.8ZM12 8.8V4M15.1 11l4.5-1.5M13.9 14.6l2.8 3.9M10.1 14.6l-2.8 3.9M8.9 11 4.4 9.5" {...stroke} />
       </Svg>
     );
   }

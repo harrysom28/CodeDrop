@@ -8,6 +8,7 @@ import { mapUserBet } from '../mappers.js';
 import { requireUser } from '../middleware/auth.js';
 import { summariseMonth, type BetSummaryInput } from '../services/bets.js';
 import { rethrowStakeLimit } from '../services/playLimits.js';
+import { readSlip } from '../services/readSlip.js';
 import { getSupabase, isUuid, unwrap } from '../supabase.js';
 
 const CreateBet = z.object({
@@ -23,8 +24,7 @@ export function betsRouter(registry: ResolverRegistry) {
 
   r.post('/me/bets', requireUser, async (req, res) => {
     const body = CreateBet.parse(req.body);
-    const slip = await registry.resolve(body.code, body.bookie);
-    if (!slip) throw new HttpError(404, 'Code not found or expired');
+    const slip = await readSlip(registry, body.code, body.bookie);
     const firstKickoff = new Date(Math.min(...slip.legs.map((l) => l.kickoff.getTime())));
     const inserted = await getSupabase()
         .from('user_bets')

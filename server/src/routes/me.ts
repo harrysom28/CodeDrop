@@ -24,9 +24,10 @@ const PatchMe = z
   .object({
     handle: z.string().trim().min(3).max(20).optional(),
     displayName: z.string().trim().min(1).max(60).optional(),
+    favouriteBookies: z.array(z.enum(BOOKIES)).min(1).max(BOOKIES.length).optional(),
   })
-  .refine((v) => v.handle !== undefined || v.displayName !== undefined, {
-    message: 'Send handle and/or displayName',
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: 'Send handle, displayName or favouriteBookies',
   });
 
 export function meRouter() {
@@ -94,6 +95,10 @@ export function meRouter() {
       patch.handle = handle;
     }
     if (body.displayName !== undefined) patch.display_name = body.displayName.trim();
+    if (body.favouriteBookies) {
+      patch.favourite_bookies = [...new Set(body.favouriteBookies)];
+      patch.main_bookie = body.favouriteBookies[0];
+    }
 
     const { data, error } = await sb.from('users').update(patch).eq('id', req.userId!).select('*').maybeSingle();
     if (error) {

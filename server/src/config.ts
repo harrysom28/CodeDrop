@@ -48,6 +48,14 @@ const Env = z.object({
 
   /** api-sports.io / API-Football key. Without it, settlement stays pending. */
   API_FOOTBALL_KEY: z.string().optional(),
+  /**
+   * API-Football league ids the match agent covers. Default: Premier League, Championship, La Liga,
+   * Serie A, Bundesliga, Ligue 1, Eredivisie, Primeira Liga, Champions League, Europa League, NPFL.
+   */
+  MATCH_LEAGUES: z
+    .string()
+    .default('39,40,140,135,78,61,88,94,2,3,399')
+    .transform((s) => s.split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0)),
 
   CORS_ORIGINS: z
     .string()
@@ -55,6 +63,11 @@ const Env = z.object({
     .transform((s) => s.split(',').map((x) => x.trim()).filter(Boolean)),
 
   SUBSCRIPTIONS_ENABLED: z
+    .string()
+    .default('false')
+    .transform((s) => s === 'true' || s === '1'),
+  /** Bets and challenges in naira from the wallet, with deposits and withdrawals. Needs a betting licence. */
+  MONEY_PLAY_ENABLED: z
     .string()
     .default('false')
     .transform((s) => s === 'true' || s === '1'),
@@ -93,6 +106,11 @@ function missingInProduction(c: z.infer<typeof Env>): string[] {
   if (!c.SUPABASE_SECRET_KEY && !c.SUPABASE_SERVICE_ROLE_KEY) missing.push('SUPABASE_SECRET_KEY');
   if (!c.SUPABASE_PUBLISHABLE_KEY) missing.push('SUPABASE_PUBLISHABLE_KEY');
   if (c.AUTH_MODE !== 'supabase') missing.push('AUTH_MODE=supabase');
+  if (c.MONEY_PLAY_ENABLED) {
+    // Never take money that people couldn't then withdraw.
+    if (!c.PAYSTACK_SECRET_KEY) missing.push('PAYSTACK_SECRET_KEY');
+    if (c.ID_VERIFIER === 'none') missing.push('ID_VERIFIER');
+  }
   return missing;
 }
 
@@ -125,4 +143,16 @@ export function setAuthModeForTests(mode: Config['AUTH_MODE'] | undefined) {
 
 export function authMode(): Config['AUTH_MODE'] {
   return authModeOverride ?? config.AUTH_MODE;
+}
+
+/** Test-only override, as above. */
+let moneyPlayOverride: boolean | undefined;
+
+export function setMoneyPlayForTests(on: boolean | undefined) {
+  moneyPlayOverride = on;
+}
+
+/** Whether bets and challenges are in naira (true) or free points. */
+export function moneyPlay(): boolean {
+  return moneyPlayOverride ?? config.MONEY_PLAY_ENABLED;
 }

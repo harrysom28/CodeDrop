@@ -24,6 +24,9 @@ export async function deleteAccount(userId: string) {
     if (error.code === 'P0007') {
       throw new HttpError(409, 'You have a subscription in progress. You can delete your account once it ends.');
     }
+    if (error.code === 'P0018') {
+      throw new HttpError(409, 'You have naira bets, challenges or withdrawals in progress. You can delete your account once they finish.');
+    }
     throw new Error(`delete_account: ${error.message}`);
   }
   const row = unwrap(await sb.from('users').select('auth_uid').eq('id', userId).maybeSingle(), 'deleted user lookup');
