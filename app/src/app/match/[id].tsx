@@ -1,18 +1,19 @@
 import { ChallengeCard } from '@/components/ChallengeCard';
-import { OptionList, optionKey } from '@/components/OptionList';
-import { Outcome, PointsNote, StakePicker } from '@/components/Points';
+import { MarketBoard, optionKey } from '@/components/MarketBoard';
+import { PointsNote } from '@/components/Points';
+import { SlipBar } from '@/components/SlipBar';
 import { Teams } from '@/components/SlipLegs';
 import { Body, Button, Card, ErrorState, Loading, Mono, Screen } from '@/components/ui';
-import { track } from '@/lib/analytics';
-import { apiGet, apiPost } from '@/lib/api';
-import { type Challenge, type FormGame, type Match } from '@/lib/matches';
-import { kickoffText, points } from '@/lib/matchText';
+import { apiGet } from '@/lib/api';
+import { type Challenge, type FormGame, type Match, type MatchOption } from '@/lib/matches';
+import { kickoffText } from '@/lib/matchText';
 import { useOpenMatchRoom } from '@/lib/openRoom';
+import { useSlip } from '@/lib/slipStore';
 import { theme } from '@/theme';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type Detail = Match & {
   form: { home?: FormGame[]; away?: FormGame[] };
@@ -58,32 +59,41 @@ const Heading = ({ children }: { children: string }) => (
   <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 16, marginTop: 24 }}>{children}</Text>
 );
 
+function OurPick({ pick, on, onPress }: { pick: MatchOption; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={`Our pick, ${pick.label}, ${Math.round(pick.chance * 100)}% chance, odds ${pick.odds.toFixed(2)}`}
+      onPress={onPress}
+      style={{
+        flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16, padding: 14, borderRadius: theme.radius.card,
+        borderWidth: 1, borderColor: theme.accentBorder, backgroundColor: theme.accentSurface,
+      }}
+    >
+      <View style={{ flex: 1 }}>
+        <Body muted style={{ fontSize: 12 }}>Our pick</Body>
+        <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 16 }}>{pick.label}</Text>
+        <Body muted style={{ fontSize: 13 }}>{Math.round(pick.chance * 100)}% chance</Body>
+      </View>
+      <Mono style={{ fontSize: 20, color: theme.accent }}>{pick.odds.toFixed(2)}</Mono>
+    </Pressable>
+  );
+}
+
 export default function MatchScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const qc = useQueryClient();
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [stake, setStake] = useState(100);
+  const insets = useSafeAreaInsets();
+  const picked = useSlip((s) => s.picks.find((p) => p.fixtureId === id));
+  const toggle = useSlip((s) => s.toggle);
   const q = useQuery({ queryKey: ['match', id], queryFn: () => apiGet<Detail>(`/matches/${id}`) });
   const m = q.data;
   const chat = useOpenMatchRoom();
-  const option = m?.options.find((o) => optionKey(o) === (chosen ?? (m.pick ? optionKey(m.pick) : '')));
-
-  const refresh = () => {
-    for (const key of ['points', 'plays', 'challenges', 'match']) void qc.invalidateQueries({ queryKey: [key] });
-  };
-  const bet = useMutation({
-    mutationFn: () =>
-      apiPost('/me/wagers', { legs: [{ fixtureId: id, market: option!.market, selection: option!.selection }], stake, odds: option!.odds }),
-    onSuccess: () => track('points_bet_placed', { games: 1 }),
-    onSettled: refresh,
-  });
-  const change = (fn: () => void) => {
-    fn();
-    bet.reset();
-  };
-
   if (q.isLoading) return <Loading />;
   if (!m) return <ErrorState message={(q.error as Error)?.message ?? 'Match not found'} onRetry={() => void q.refetch()} />;
+  const mine = picked && optionKey(picked);
+  const option = m.options.find((o) => optionKey(o) === mine);
+  const add = (o: MatchOption) => toggle({ ...o, fixtureId: id, homeTeam: m.homeTeam, awayTeam: m.awayTeam, kickoff: m.kickoff });
   const open = m.status === 'scheduled' && Date.parse(m.kickoff) > Date.now();
 
   return (
@@ -115,24 +125,10 @@ export default function MatchScreen() {
 
         {open && m.options.length ? (
           <>
-            <Heading>What do you think?</Heading>
-            <OptionList options={m.options} pick={m.pick} value={option && optionKey(option)} onChange={(k) => change(() => setChosen(k))} />
-            {option ? (
-              <View style={{ marginTop: 12, gap: 10 }}>
-                <StakePicker value={stake} onChange={(n) => change(() => setStake(n))} />
-                <Button
-                  label={bet.isPending ? 'Placing' : bet.isSuccess ? 'Placed' : `Play ${stake}, returns ${points(Math.floor(stake * option.odds))}`}
-                  disabled={bet.isPending || bet.isSuccess}
-                  onPress={() => bet.mutate()}
-                />
-                <Button
-                  label="Challenge someone"
-                  variant="outline"
-                  onPress={() => router.push({ pathname: '/challenge/new', params: { fixtureId: id, pick: optionKey(option) } })}
-                />
-              </View>
-            ) : null}
-            <Outcome done={bet.isSuccess ? "You're on. It settles after the game." : null} error={bet.error} />
+            {m.pick ? <OurPick pick={m.pick} on={optionKey(m.pick) === mine} onPress={() => add(m.pick!)} /> : null}
+            <View style={{ marginTop: 16 }}>
+              <MarketBoard options={m.options} match={m} value={mine} onSelect={add} />
+            </View>
           </>
         ) : open ? (
           <Card style={{ marginTop: 16 }}>
@@ -170,6 +166,21 @@ export default function MatchScreen() {
         ) : null}
         <PointsNote />
       </ScrollView>
+      {open && option ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 10, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
+          <View accessible accessibilityLiveRegion="polite" style={{ flex: 1 }}>
+            <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 15 }}>{option.label}</Text>
+            <Body muted style={{ fontSize: 13 }}>{Math.round(option.chance * 100)}% chance · in your slip</Body>
+          </View>
+          <Button
+            label="Challenge"
+            variant="outline"
+            accessibilityLabel="Challenge someone on this"
+            onPress={() => router.push({ pathname: '/challenge/new', params: { fixtureId: id, pick: mine } })}
+          />
+        </View>
+      ) : null}
+      <SlipBar inset={insets.bottom} />
     </Screen>
   );
 }

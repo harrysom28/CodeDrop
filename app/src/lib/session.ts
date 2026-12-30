@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { useSlip } from './slipStore';
 import { authMode, getSupabaseClient } from './supabase';
 import type { ApiUser } from '@codedrop/shared';
 import type { CodeSent } from './emailCode';
@@ -29,7 +30,10 @@ export const useSession = create<SessionState>()(
       setSession: (s) => set((prev) => ({ ...prev, ...s })),
       setLowData: (lowData) => set({ lowData }),
       setCodeSent: (codeSent) => set({ codeSent }),
-      signOut: () => set({ userId: null, user: null, codeSent: null }),
+      signOut: () => {
+        useSlip.getState().clear();
+        set({ userId: null, user: null, codeSent: null });
+      },
     }),
     {
       name: 'codedrop-session',

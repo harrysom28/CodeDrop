@@ -1,7 +1,9 @@
 /** Quick stakes, the same on every screen. */
-export const STAKES = [50, 100, 250, 500];
+export const STAKES = { points: [50, 100, 250, 500], naira: [100, 200, 500, 1000] };
 
-export const points = (n: number) => `${n.toLocaleString('en-NG')} pts`;
+/** Points are free and can't be cashed out. Naira is real money. Never show one as the other. */
+export type Currency = 'points' | 'naira';
+export const amount = (n: number, currency: Currency) => (currency === 'naira' ? `₦${n.toLocaleString('en-NG')}` : `${n.toLocaleString('en-NG')} pts`);
 
 /** What the other side puts in so both sides are fair: the likelier side risks more. The server decides; this is a preview. */
 export const opponentStake = (stake: number, chance: number) => Math.max(1, Math.round((stake * (1 - chance)) / chance));

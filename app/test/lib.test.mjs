@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { freshen, slipOdds, slipReturn, stakeProblem, togglePick } from '../src/lib/betSlip.ts';
 import { chunkedStorage } from '../src/lib/chunkedStorage.ts';
-import { chanceInWords, kickoffDay, opponentStake } from '../src/lib/matchText.ts';
+import { boardOf, listMarket, LIST_MARKETS, shortLabel } from '../src/lib/markets.ts';
+import { amount, chanceInWords, kickoffDay, opponentStake } from '../src/lib/matchText.ts';
+import { dayOf, filterMatches, leagueChoices, leagueOf, matchSections } from '../src/lib/matchList.ts';
 import { readEmailCode, resendWait, waitingFor } from '../src/lib/emailCode.ts';
 import { pathOf } from '../src/lib/pendingLink.ts';
 import { readPastedCode } from '../src/lib/pastedCode.ts';
@@ -142,4 +145,100 @@ test('reopening the app returns to the code screen while the code still works', 
   assert.equal(waitingFor(sent, sent.at + 61 * 60_000), null);
   assert.equal(waitingFor(null), null);
   assert.deepEqual([0, 20_000, 90_000].map((ms) => resendWait(sent, sent.at + ms)), [60, 40, 0]);
+});
+
+const NOW = Date.parse('2026-12-28T12:00:00Z');
+const pickOn = (n, extra = {}) => ({
+  fixtureId: String(n), homeTeam: `H${n}`, awayTeam: `A${n}`, kickoff: new Date(NOW + n * 3_600_000).toISOString(),
+  market: '1X2', selection: 'Home', label: `H${n} to win`, odds: 1.5, chance: 0.6, ...extra,
+});
+
+test('tapping odds adds a game, swaps the bet on it, then takes it out', () => {
+  const draw = pickOn(1, { selection: 'Draw', odds: 3.1 });
+  let s = togglePick([], pickOn(1)).picks;
+  s = togglePick(s, pickOn(2)).picks;
+  s = togglePick(s, draw).picks;
+  assert.deepEqual(s.map((p) => [p.fixtureId, p.selection]), [['1', 'Draw'], ['2', 'Home']]);
+  assert.deepEqual(togglePick(s, draw).picks.map((p) => p.fixtureId), ['2']);
+});
+
+test('a full slip refuses another game but still lets you change one', () => {
+  const ten = Array.from({ length: 10 }, (_, i) => pickOn(i + 1));
+  assert.deepEqual(togglePick(ten, pickOn(11)), { picks: ten, full: true });
+  const swapped = togglePick(ten, pickOn(3, { selection: 'Away' }));
+  assert.deepEqual([swapped.full, swapped.picks.length, swapped.picks[2].selection], [false, 10, 'Away']);
+});
+
+test('a slip follows the odds and marks games that can no longer be played', () => {
+  const match = (n, odds, selection = 'Home') => ({ id: String(n), kickoff: pickOn(n).kickoff, options: [{ market: '1X2', selection, odds, chance: 0.5 }] });
+  const picks = [pickOn(4), pickOn(3), pickOn(2), pickOn(1), pickOn(-1)];
+  const live = freshen(picks, [match(1, 1.5), match(2, 1.7), match(3, 1.5, 'Away')], NOW);
+  assert.deepEqual(live.map((p) => [p.fixtureId, p.odds, p.was, p.gone]), [
+    ['-1', 1.5, undefined, true],
+    ['1', 1.5, undefined, undefined],
+    ['2', 1.7, 1.5, undefined],
+    ['3', 1.5, undefined, true],
+    ['4', 1.5, undefined, true],
+  ]);
+  assert.deepEqual(freshen(picks, undefined, NOW).filter((p) => p.gone).map((p) => p.fixtureId), ['-1'], 'nothing is ruled out while the list loads');
+});
+
+test('a slip shows the return the server will pay, and why a stake is refused', () => {
+  const legs = [pickOn(1, { odds: 1.33 }), pickOn(2, { odds: 1.47 }), pickOn(3, { odds: 2.09 })];
+  assert.equal(slipOdds(legs), 4.09);
+  assert.equal(slipReturn(legs, 5000), 20430, 'from the full odds, not the rounded ones');
+  assert.equal(slipReturn([pickOn(1, { odds: 90 })], 5000), 250_000);
+  assert.equal(slipReturn([pickOn(1, { odds: 2.3 })], 100), 230, 'not 229, whatever the computer makes of 2.3');
+  assert.equal(stakeProblem(100, 500), null);
+  assert.equal(stakeProblem(501, 500, 'naira'), 'You have ₦500');
+  assert.deepEqual([stakeProblem(0, 500), stakeProblem(501, 500), stakeProblem(5001, 9000)], [
+    'The smallest stake is 10 pts', 'You have 500 pts', 'The biggest stake is 5,000 pts',
+  ]);
+});
+
+test('matches are grouped by day then league, and same-named leagues stay apart', () => {
+  // Local times, so the days are the same wherever this runs.
+  const at = (day, hour) => new Date(2027, 0, day, hour).toISOString();
+  const game = (id, country, league, kickoff) => ({ id, country, league, kickoff });
+  const list = [
+    game('a', 'England', 'Premier League', at(1, 15)),
+    game('b', 'Ghana', 'Premier League', at(1, 13)),
+    game('c', 'England', 'Premier League', at(1, 12)),
+    game('d', 'England', 'Premier League', at(2, 1)),
+    game('e', null, 'Club Friendlies', at(1, 23)),
+  ];
+  assert.deepEqual(matchSections(list).map((s) => [dayOf(s.kickoff).slice(-2), s.country, s.data.map((m) => m.id).join('')]), [
+    ['01', 'England', 'ca'], ['01', 'Ghana', 'b'], ['01', null, 'e'], ['02', 'England', 'd'],
+  ]);
+  assert.deepEqual(leagueChoices(list).map((c) => [c.country, c.count]), [[null, 1], ['England', 3], ['Ghana', 1]]);
+  const ids = (f) => filterMatches(list, f).map((m) => m.id).join('');
+  assert.equal(ids({ day: null, leagues: [] }), 'abcde');
+  assert.equal(ids({ day: '2027-01-01', leagues: [leagueOf(list[0])] }), 'ac');
+  assert.equal(ids({ day: null, leagues: [leagueOf(list[1]), leagueOf(list[4])] }), 'be');
+});
+
+test('points and naira are never written the same way', () => {
+  assert.deepEqual([amount(1500, 'points'), amount(1500, 'naira')], ['1,500 pts', '₦1,500']);
+});
+
+test('the bets on a game fall into tabs and sections, in an order people expect', () => {
+  const o = (market, selection) => ({ market, selection, label: selection, odds: 2, chance: 0.5 });
+  const board = boardOf([
+    o('Over/Under', 'Over 2.5'), o('Over/Under', 'Under 2.5'), o('Over/Under', 'Under 0.5'), o('Over/Under', 'Over 0.5'),
+    o('1X2', 'Away'), o('1X2', 'Home'), o('1X2', 'Draw'), o('Double Chance', 'X2'), o('Double Chance', '12'), o('Double Chance', '1X'), o('Handicap', 'Away +1'), o('Handicap', 'Home +1'), o('Handicap', 'Home -1'),
+    o('Correct Score', '0-1'), o('Correct Score', '2-0'), o('Correct Score', '1-0'), o('Correct Score', '0-0'),
+    o('Half-time/Full-time', 'Draw/Home'), o('Half-time/Full-time', 'Home/Away'), o('Half-time/Full-time', 'Home/Home'),
+    o('Something new', 'Yes'),
+  ]);
+  assert.deepEqual(board.map((t) => [t.tab, t.sections.map((s) => s.options.map((x) => x.selection))]), [
+    ['Main', [['Home', 'Draw', 'Away'], ['1X', '12', 'X2'], ['Home -1', 'Home +1', 'Away +1']]],
+    ['Goals', [['Over 0.5', 'Under 0.5', 'Over 2.5', 'Under 2.5']]],
+    ['Scores', [['0-0', '1-0', '0-1', '2-0']]],
+    ['Combos', [['Home/Home', 'Home/Away', 'Draw/Home']]],
+  ]);
+  const teams = { homeTeam: 'Arsenal', awayTeam: 'Chelsea' };
+  assert.deepEqual([o('1X2', 'Home'), o('Handicap', 'Away -1'), o('Half-time/Full-time', 'Draw/Home'), o('Result & Goals', 'Away/Over 2.5')].map((x) => shortLabel(x, teams)),
+    ['Arsenal', '2 (-1)', 'X / 1', '2, over 2.5']);
+  assert.deepEqual(listMarket('goals').cells('1.5').map((c) => c[2]), ['Over 1.5', 'Under 1.5']);
+  for (const id of Object.keys(LIST_MARKETS)) assert.ok(listMarket(id).cells('2.5').length <= 3, `${id} fits the row`);
 });

@@ -133,7 +133,7 @@ export function TextTabs<T extends string>({ tabs, value, onChange }: { tabs: Ar
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: theme.border }}
+      style={{ flexGrow: 0, flexShrink: 0, borderBottomWidth: 1, borderBottomColor: theme.border }}
       contentContainerStyle={{ gap: 20, paddingHorizontal: theme.gutter }}
     >
       {tabs.map((t) => {

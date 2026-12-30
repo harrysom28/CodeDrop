@@ -1,26 +1,27 @@
 import { Body, Button, Card, Chip, Mono } from '@/components/ui';
 import { apiPost } from '@/lib/api';
-import { usePoints } from '@/lib/matches';
-import { points, STAKES } from '@/lib/matchText';
+import { useCurrency, usePoints } from '@/lib/matches';
+import { amount, STAKES } from '@/lib/matchText';
 import { theme } from '@/theme';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 
-/** Balance, today's free points and the way to your own plays. */
+/** Balance, the way to your own plays, and today's free points or adding money. */
 export function PointsBar() {
   const qc = useQueryClient();
   const q = usePoints();
   const claim = useMutation({
-    mutationFn: () => apiPost<{ balance: number; dailyReady: boolean }>('/me/points/daily'),
+    mutationFn: () => apiPost('/me/points/daily'),
     onSuccess: (data) => qc.setQueryData(['points'], data),
   });
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 8 }}>
       <Pressable accessibilityRole="button" onPress={() => router.push('/plays')} style={{ flex: 1, minHeight: theme.tap, justifyContent: 'center' }}>
-        <Mono style={{ fontSize: 24 }}>{q.data ? points(q.data.balance) : '…'}</Mono>
+        <Mono style={{ fontSize: 24 }}>{q.data ? amount(q.data.balance, q.data.currency) : '…'}</Mono>
         <Text style={{ color: theme.accent, fontFamily: theme.font.uiMed, fontSize: 13 }}>My plays</Text>
       </Pressable>
+      {q.data?.currency === 'naira' ? <Button label="Add money" variant="outline" onPress={() => router.push('/wallet')} /> : null}
       {q.data?.dailyReady ? (
         <Button label={claim.isPending ? 'Adding' : "Get today's 100"} variant="outline" disabled={claim.isPending} onPress={() => claim.mutate()} />
       ) : null}
@@ -29,19 +30,23 @@ export function PointsBar() {
 }
 
 export function StakePicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const { currency } = useCurrency();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-      {STAKES.map((n) => (
-        <Chip key={n} label={String(n)} on={value === n} onPress={() => onChange(n)} />
+      {STAKES[currency].map((n) => (
+        <Chip key={n} label={currency === 'naira' ? amount(n, currency) : String(n)} on={value === n} onPress={() => onChange(n)} />
       ))}
     </View>
   );
 }
 
 export function PointsNote() {
+  const { currency } = useCurrency();
   return (
     <Body muted style={{ textAlign: 'center', fontSize: 12, marginVertical: theme.space[4] }}>
-      18+ only. Points are for play. They have no cash value and can't be withdrawn.
+      {currency === 'naira'
+        ? "18+ only. This is real money and most slips lose. Set a limit under Me, Limits & take a break."
+        : "18+ only. Points are for play. They have no cash value and can't be withdrawn."}
     </Body>
   );
 }

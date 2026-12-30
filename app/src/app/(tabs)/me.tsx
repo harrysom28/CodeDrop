@@ -2,7 +2,8 @@ import { Body, Button, Card, ListRow, Mono, Screen, Title } from '@/components/u
 import { apiGet } from '@/lib/api';
 import { signOut } from '@/lib/auth';
 import { usePoints } from '@/lib/matches';
-import { points } from '@/lib/matchText';
+import { amount } from '@/lib/matchText';
+import { useWallet } from '@/lib/wallet';
 import { useSession } from '@/lib/session';
 import { theme } from '@/theme';
 import type { ApiUser } from '@codedrop/shared';
@@ -15,10 +16,7 @@ export default function Me() {
   const sessionUser = useSession((s) => s.user);
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ['me'], queryFn: () => apiGet<ApiUser>('/me'), initialData: sessionUser ?? undefined });
-  const wallet = useQuery({
-    queryKey: ['wallet'],
-    queryFn: () => apiGet<{ balanceNaira: number; note: string }>('/me/wallet'),
-  });
+  const wallet = useWallet();
   const bets = useQuery({
     queryKey: ['bets', 'open'],
     queryFn: () => apiGet<{ items: unknown[] }>('/me/bets?status=open'),
@@ -50,7 +48,7 @@ export default function Me() {
           </View>
           <ListRow label="My bets" detail={bets.data ? `${bets.data.items.length} open` : undefined} onPress={() => router.push('/bets')} />
         </Card>
-        {wallet.data?.balanceNaira ? (
+        {wallet.data?.balanceNaira && !wallet.data.moneyPlay ? (
           <Card style={{ marginTop: 12 }}>
             <Body muted>Wallet</Body>
             <Mono style={{ fontSize: 22, marginTop: 4 }}>₦{wallet.data.balanceNaira.toLocaleString('en-NG')}</Mono>
@@ -58,7 +56,8 @@ export default function Me() {
           </Card>
         ) : null}
         <Card style={{ marginTop: 12, padding: 0 }}>
-          <ListRow first label="My plays" detail={plays.data ? points(plays.data.balance) : undefined} onPress={() => router.push('/plays')} />
+          {wallet.data?.moneyPlay ? <ListRow first label="Wallet" detail={amount(wallet.data.balanceNaira, 'naira')} onPress={() => router.push('/wallet')} /> : null}
+          <ListRow first={!wallet.data?.moneyPlay} label="My plays" detail={plays.data?.currency === 'points' ? amount(plays.data.balance, 'points') : undefined} onPress={() => router.push('/plays')} />
           <ListRow label="Leaders" onPress={() => router.push('/leaders')} />
           <ListRow label="Limits & take a break" onPress={() => router.push('/limits')} />
           <ListRow label="Claim your channel" onPress={() => router.push('/claim')} />

@@ -31,7 +31,7 @@ export function LegRow({ leg, big, plain, extra }: { leg: SlipLeg; big?: boolean
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       {plain ? null : <Teams home={leg.homeTeam} away={leg.awayTeam} size={big ? 28 : 20} />}
       <View style={{ flex: 1 }}>
-        <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: big ? 19 : 15 }}>{betText(leg)}</Text>
+        <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: big ? 19 : 15 }}>{leg.label ?? betText(leg)}</Text>
         <Body muted style={{ fontSize: 13 }}>
           {leg.homeTeam} vs {leg.awayTeam}
         </Body>

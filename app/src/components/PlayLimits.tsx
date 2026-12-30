@@ -1,5 +1,6 @@
 import { Body, Button, Title } from '@/components/ui';
 import { apiPost } from '@/lib/api';
+import { useCurrency } from '@/lib/matches';
 import { PLAY_STATUS, usePlayStatus, type PlayStatus } from '@/lib/play';
 import { theme } from '@/theme';
 import { useQueryClient } from '@tanstack/react-query';
@@ -95,6 +96,7 @@ function LimitField({
 export function PlayLimits() {
   const qc = useQueryClient();
   const status = usePlayStatus();
+  const { currency } = useCurrency();
   const [confirming, setConfirming] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const s = status.data;
@@ -109,7 +111,7 @@ export function PlayLimits() {
       <LimitField
         first
         title="Weekly stake limit"
-        about={`Counts stakes you track here, not bets you place without tracking. ${naira(s.stakedThisWeekNaira)} in the last 7 days.`}
+        about={`${currency === 'naira' ? 'Counts naira you stake here and bets you track.' : 'Counts stakes you track here, not bets you place without tracking.'} ${naira(s.stakedThisWeekNaira)} in the last 7 days.`}
         label="weekly stake limit in naira"
         current={s.weeklyStakeNaira}
         pending={s.pending.weeklyStakeNaira}

@@ -4,6 +4,7 @@ import { apiPost } from '@/lib/api';
 import { track } from '@/lib/analytics';
 import { signOut } from '@/lib/auth';
 import { useSession } from '@/lib/session';
+import { usePoints } from '@/lib/matches';
 import { theme } from '@/theme';
 import type { ApiUser, Bookie } from '@codedrop/shared';
 import { useMutation } from '@tanstack/react-query';
@@ -13,6 +14,8 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 
 /** The only step after signing in: confirm your age and say which bookies you use. */
 export default function SetupScreen() {
+  // Only true while bets here are in free points, so say it only once that is known.
+  const pointsOnly = usePoints().data?.currency === 'points';
   const [over18, setOver18] = useState(false);
   const [bookies, setBookies] = useState<Bookie[]>(['sportybet']);
   const email = useSession((s) => s.user?.email);
@@ -30,7 +33,7 @@ export default function SetupScreen() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: theme.gutter, paddingBottom: 32 }}>
         <Title style={{ marginTop: 24 }}>Which bookies do you use?</Title>
         <Body style={{ marginTop: 8, marginBottom: 20 }}>
-          We never take a stake — you copy codes into them yourself. You can change these in Settings.
+          {pointsOnly ? 'We never take a stake — you' : 'You'} copy codes into them yourself. You can change these in Settings.
         </Body>
         <BookieGrid value={bookies} onChange={setBookies} />
         <Pressable

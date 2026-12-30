@@ -5,7 +5,7 @@ import { Body, Button, ErrorState, Loading, Screen } from '@/components/ui';
 import { track } from '@/lib/analytics';
 import { ApiError, apiGet, apiPost } from '@/lib/api';
 import { type Challenge } from '@/lib/matches';
-import { kickoffText, points } from '@/lib/matchText';
+import { amount, kickoffText } from '@/lib/matchText';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
 import { useSession } from '@/lib/session';
@@ -47,7 +47,7 @@ export default function ChallengeScreen() {
 
   const share = () =>
     void Share.share({
-      message: `I say ${c.label} in ${c.homeTeam} vs ${c.awayTeam} (${kickoffText(c.kickoff)}). Think I'm wrong? Take me on in CodeDrop, under Play, Challenges. Winner takes ${points(c.creatorStake + c.opponentStake)}, for play only. 18+\n${Linking.createURL(`challenge/${c.id}`)}`,
+      message: `I say ${c.label} in ${c.homeTeam} vs ${c.awayTeam} (${kickoffText(c.kickoff)}). Think I'm wrong? Take me on in CodeDrop, under Play, Challenges. Winner takes ${amount(c.creatorStake + c.opponentStake, c.currency)}${c.currency === 'points' ? ', for play only' : ''}. 18+\n${Linking.createURL(`challenge/${c.id}`)}`,
     });
 
   return (
@@ -74,7 +74,7 @@ export default function ChallengeScreen() {
               </>
             ) : (
               <>
-                <Button label={`Take it on for ${points(c.opponentStake)}`} disabled={act.isPending} onPress={() => act.mutate('accept')} />
+                <Button label={`Take it on for ${amount(c.opponentStake, c.currency)}`} disabled={act.isPending} onPress={() => act.mutate('accept')} />
                 {c.forMe ? <Button label="No thanks" variant="ghost" disabled={act.isPending} onPress={() => act.mutate('cancel')} /> : null}
               </>
             )}

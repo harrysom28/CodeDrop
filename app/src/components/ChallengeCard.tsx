@@ -1,7 +1,7 @@
 import { Body, Button, Card, Mono } from '@/components/ui';
 import { Teams } from '@/components/SlipLegs';
 import { type Challenge } from '@/lib/matches';
-import { kickoffText, points } from '@/lib/matchText';
+import { amount, kickoffText } from '@/lib/matchText';
 import { theme } from '@/theme';
 import { Text, View } from 'react-native';
 
@@ -10,8 +10,8 @@ const STATUS: Record<Challenge['status'], string> = {
   accepted: 'On',
   won: 'Settled',
   lost: 'Settled',
-  void: 'Called off, points returned',
-  cancelled: 'Not taken, points returned',
+  void: 'No result, stakes returned',
+  cancelled: 'Not taken, stake returned',
 };
 
 /** One challenge, told from the viewer's side. */
@@ -51,12 +51,12 @@ export function ChallengeCard({ c, action, flush }: { c: Challenge; /** No gap a
       <Body style={{ marginTop: 10 }}>
         {playing || c.status === 'open' ? (
           <>
-            {c.mine ? 'You put in' : c.taken ? "You said it won't happen, with" : "Say it won't happen, with"} <Mono>{points(stake)}</Mono>.{' '}
+            {c.mine ? 'You put in' : c.taken ? "You said it won't happen, with" : "Say it won't happen, with"} <Mono>{amount(stake, c.currency)}</Mono>.{' '}
           </>
         ) : c.opponent ? (
           `${c.opponent} says it won't happen. `
         ) : null}
-        Winner takes <Mono>{points(c.creatorStake + c.opponentStake)}</Mono>.
+        Winner takes <Mono>{amount(c.creatorStake + c.opponentStake, c.currency)}</Mono>.
       </Body>
       {state && !c.result ? <Body muted style={{ fontSize: 13 }}>{state}</Body> : null}
       {action ? (

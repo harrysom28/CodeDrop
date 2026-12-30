@@ -1,11 +1,11 @@
-import { OptionList, optionKey } from '@/components/OptionList';
+import { MarketBoard, optionKey } from '@/components/MarketBoard';
 import { Outcome, PointsNote, StakePicker } from '@/components/Points';
 import { Teams } from '@/components/SlipLegs';
 import { Body, Button, Card, Empty, ErrorState, Loading, Mono, Screen } from '@/components/ui';
 import { track } from '@/lib/analytics';
 import { apiGet, apiPost } from '@/lib/api';
-import { type Match, usePoints } from '@/lib/matches';
-import { kickoffText, opponentStake, points } from '@/lib/matchText';
+import { type Match, useCurrency, usePoints } from '@/lib/matches';
+import { kickoffText, opponentStake } from '@/lib/matchText';
 import { theme } from '@/theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
@@ -31,7 +31,11 @@ export default function NewChallenge() {
   const balance = usePoints();
   const q = useQuery({ queryKey: ['matches'], queryFn: () => apiGet<{ items: Match[] }>('/matches') });
   const matches = (q.data?.items ?? []).filter((m) => m.options.length && Date.parse(m.kickoff) > Date.now());
-  const m = matches.find((x) => x.id === matchId);
+  const listed = matches.find((x) => x.id === matchId);
+  // The list carries only the main bets, so the chosen game is loaded with all of them.
+  const full = useQuery({ queryKey: ['match', matchId], queryFn: () => apiGet<Match>(`/matches/${matchId}`), enabled: Boolean(matchId) });
+  const m = listed && { ...listed, options: full.data?.options ?? listed.options };
+  const { currency, money } = useCurrency();
   const option = m?.options.find((o) => optionKey(o) === chosen);
   const theirs = option ? opponentStake(stake, option.chance) : 0;
 
@@ -59,7 +63,7 @@ export default function NewChallenge() {
       router.replace(`/challenge/${id}`);
     },
     onSettled: () => {
-      for (const key of ['points', 'plays', 'challenges', 'match', 'matches']) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ['points', 'wallet', 'plays', 'challenges', 'match', 'matches']) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
   const change = (fn: () => void) => {
@@ -117,7 +121,7 @@ export default function NewChallenge() {
               />
             </View>
             <Heading>What will happen?</Heading>
-            <OptionList options={m.options} pick={m.pick} value={chosen ?? undefined} showOdds={false} onChange={(k) => change(() => setChosen(k))} />
+            <MarketBoard key={full.data ? 'all' : 'main'} options={m.options} match={m} value={chosen ?? undefined} show="chance" onSelect={(o) => change(() => setChosen(optionKey(o)))} />
             <Heading>Your stake</Heading>
             <View style={{ marginTop: 8 }}>
               <StakePicker value={stake} onChange={(n) => change(() => setStake(n))} />
@@ -126,15 +130,15 @@ export default function NewChallenge() {
               <Card style={{ marginTop: 16, gap: 6 }}>
                 <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 16 }}>You say: {option.label}</Text>
                 <Body>
-                  You put in <Mono>{points(stake)}</Mono>. {params.to ?? 'Whoever takes it'} puts in <Mono>{points(theirs)}</Mono> to say it won't happen.
+                  You put in <Mono>{money(stake)}</Mono>. {params.to ?? 'Whoever takes it'} puts in <Mono>{money(theirs)}</Mono> to say it won't happen.
                 </Body>
                 <Body>
-                  Winner takes <Mono>{points(stake + theirs)}</Mono>.
+                  Winner takes <Mono>{money(stake + theirs)}</Mono>.
                 </Body>
               </Card>
             ) : null}
             <Body muted style={{ fontSize: 13, marginTop: 10 }}>
-              {params.to ? `Only ${params.to} can take it. ` : 'Anyone can take it. '}If nobody does before kickoff, your points come back.
+              {params.to ? `Only ${params.to} can take it. ` : 'Anyone can take it. '}If nobody does before kickoff, your stake comes back.
             </Body>
           </>
         )}
@@ -145,7 +149,7 @@ export default function NewChallenge() {
         <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: Math.max(12, insets.bottom), gap: 10 }}>
           <Outcome error={make.error} />
           <Button
-            label={make.isPending ? 'Creating' : !option ? 'Choose what will happen' : short ? 'Not enough points' : params.to ? `Challenge ${params.to}` : params.roomId ? 'Create and post in chat' : 'Create challenge'}
+            label={make.isPending ? 'Creating' : !option ? 'Choose what will happen' : short ? currency === 'naira' ? 'Not enough in your wallet' : 'Not enough points' : params.to ? `Challenge ${params.to}` : params.roomId ? 'Create and post in chat' : 'Create challenge'}
             disabled={!option || short || make.isPending || make.isSuccess}
             onPress={() => make.mutate()}
           />

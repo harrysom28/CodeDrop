@@ -1,20 +1,24 @@
 import { ChallengeCard } from '@/components/ChallengeCard';
+import { OddsList } from '@/components/OddsList';
 import { Outcome, PointsBar, PointsNote, StakePicker } from '@/components/Points';
-import { LegRow, Teams } from '@/components/SlipLegs';
+import { SlipBar } from '@/components/SlipBar';
+import { LegRow } from '@/components/SlipLegs';
 import { Body, Button, Card, Chip, Empty, ErrorState, Loading, Mono, TextTabs } from '@/components/ui';
 import { track } from '@/lib/analytics';
 import { apiGet, apiPost } from '@/lib/api';
-import { type BuiltSlip, type Challenge, type Match } from '@/lib/matches';
-import { chanceInWords, kickoffDay, kickoffText, kickoffTime, points } from '@/lib/matchText';
+import { type BuiltSlip, type Challenge, useCurrency } from '@/lib/matches';
+import { slipReturn } from '@/lib/betSlip';
+import { chanceInWords, kickoffText } from '@/lib/matchText';
+import { useSlip } from '@/lib/slipStore';
 import { theme } from '@/theme';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Share, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Share, View } from 'react-native';
 
 const TABS = [
-  { id: 'slips', label: 'Slips' },
   { id: 'matches', label: 'Matches' },
+  { id: 'slips', label: 'Ready-made' },
   { id: 'challenges', label: 'Challenges' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
@@ -29,12 +33,13 @@ const KINDS = [
 ];
 
 export default function PlayScreen() {
-  const [tab, setTab] = useState<Tab>('slips');
+  const [tab, setTab] = useState<Tab>('matches');
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <PointsBar />
       <TextTabs tabs={[...TABS]} value={tab} onChange={setTab} />
-      {tab === 'slips' ? <Slips /> : tab === 'matches' ? <Matches /> : <Challenges />}
+      {tab === 'slips' ? <Slips /> : tab === 'matches' ? <OddsList /> : <Challenges />}
+      <SlipBar />
     </View>
   );
 }
@@ -45,6 +50,9 @@ function Slips() {
   const [stake, setStake] = useState(100);
   const q = useQuery({ queryKey: ['slip', kind], queryFn: () => apiGet<{ slip: BuiltSlip | null }>(`/matches/slip?${kind}`) });
   const slip = q.data?.slip;
+  const { money } = useCurrency();
+  const hasSlip = useSlip((s) => s.picks.length > 0);
+  const setPicks = useSlip((s) => s.setPicks);
   const play = useMutation({
     mutationFn: (s: BuiltSlip) =>
       apiPost<{ toReturn: number }>('/me/wagers', {
@@ -56,6 +64,7 @@ function Slips() {
       track('points_bet_placed', { games: slip?.legs.length });
       void qc.invalidateQueries({ queryKey: ['points'] });
       void qc.invalidateQueries({ queryKey: ['plays'] });
+      void qc.invalidateQueries({ queryKey: ['wallet'] });
     },
     // The odds may have moved or a game may have started, so show the slip as it is now.
     onError: () => void q.refetch(),
@@ -112,9 +121,17 @@ function Slips() {
                   }}
                 />
                 <Button
-                  label={play.isPending ? 'Placing' : play.isSuccess ? 'Placed' : `Play ${stake}, returns ${points(Math.floor(stake * slip.odds))}`}
+                  label={play.isPending ? 'Placing' : play.isSuccess ? 'Placed' : `Play ${money(stake)}, returns ${money(slipReturn(slip.legs, stake))}`}
                   disabled={play.isPending || play.isSuccess}
                   onPress={() => play.mutate(slip)}
+                />
+                <Button
+                  label={hasSlip ? 'Replace my slip with this' : 'Edit this slip'}
+                  variant="outline"
+                  onPress={() => {
+                    setPicks(slip.legs);
+                    router.push('/slip');
+                  }}
                 />
                 <Button
                   label="Share these picks"
@@ -130,67 +147,6 @@ function Slips() {
             <Outcome done={play.isSuccess ? "You're on. It settles after the last game." : null} error={play.error} />
           </>
         )}
-        <PointsNote />
-      </View>
-    </ScrollView>
-  );
-}
-
-function Matches() {
-  const [league, setLeague] = useState<string | null>(null);
-  const q = useQuery({
-    queryKey: ['matches'],
-    queryFn: () => apiGet<{ items: Match[]; record: { settled: number; won: number; expectedRate: number | null } }>('/matches'),
-  });
-  if (q.isLoading) return <Loading />;
-  if (q.isError) return <ErrorState message={(q.error as Error).message} onRetry={() => void q.refetch()} />;
-  const all = q.data?.items ?? [];
-  if (!all.length) return <Empty title="No matches yet" body="Upcoming games appear here as soon as they are loaded." />;
-  const leagues = [...new Set(all.map((m) => m.league))];
-  const items = all.filter((m) => !league || m.league === league);
-  const record = q.data!.record;
-
-  return (
-    <ScrollView
-      contentContainerStyle={{ paddingVertical: 16 }}
-      refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} tintColor={theme.accent} />}
-    >
-      {leagues.length > 1 ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 16, marginBottom: 8 }}>
-          <Chip label="All" on={!league} onPress={() => setLeague(null)} />
-          {leagues.map((l) => (
-            <Chip key={l} label={l} on={league === l} onPress={() => setLeague(l)} />
-          ))}
-        </ScrollView>
-      ) : null}
-      <View style={{ paddingHorizontal: 16 }}>
-        <Body muted style={{ fontSize: 13 }}>
-          {record.settled
-            ? `Our picks so far: ${record.won} of ${record.settled} right. We expected ${Math.round(record.expectedRate! * record.settled)}.`
-            : 'Our picks have no results yet. Every one is counted here, right or wrong.'}
-        </Body>
-        {items.map((m, i) => (
-          <View key={m.id}>
-            {i === 0 || kickoffDay(items[i - 1]!.kickoff) !== kickoffDay(m.kickoff) ? (
-              <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 15, marginTop: 18 }}>{kickoffDay(m.kickoff)}</Text>
-            ) : null}
-            <Pressable accessibilityRole="button" onPress={() => router.push(`/match/${m.id}`)}>
-              <Card style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Teams home={m.homeTeam} away={m.awayTeam} size={24} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: theme.text, fontFamily: theme.font.uiSemi, fontSize: 15 }}>
-                    {m.homeTeam} vs {m.awayTeam}
-                  </Text>
-                  <Body muted style={{ fontSize: 13 }}>
-                    {kickoffTime(m.kickoff)} · {m.league}
-                  </Body>
-                  {m.pick ? <Body style={{ fontSize: 13 }}>{m.pick.label}</Body> : null}
-                </View>
-                {m.pick ? <Mono style={{ fontSize: 18 }}>{Math.round(m.pick.chance * 100)}%</Mono> : null}
-              </Card>
-            </Pressable>
-          </View>
-        ))}
         <PointsNote />
       </View>
     </ScrollView>

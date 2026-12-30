@@ -5,7 +5,7 @@ import { LegRow, Teams } from '@/components/SlipLegs';
 import { Body, Button, ErrorState, IconButton, Loading, Mono, Screen } from '@/components/ui';
 import { track } from '@/lib/analytics';
 import { ApiError, apiDelete, apiGet, apiPost } from '@/lib/api';
-import { kickoffText, points } from '@/lib/matchText';
+import { amount, kickoffText } from '@/lib/matchText';
 import { startsRun, type RoomDetail, type RoomMessage as Message } from '@/lib/rooms';
 import type { SlipLeg } from '@/lib/slipText';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -158,7 +158,7 @@ export default function Room() {
 
   const accept = (m: Message) => {
     const c = m.challenge!;
-    Alert.alert(`Take on ${c.creator}?`, `You put in ${points(c.opponentStake)} to say this won't happen: ${c.label}. Winner takes ${points(c.creatorStake + c.opponentStake)}.`, [
+    Alert.alert(`Take on ${c.creator}?`, `You put in ${amount(c.opponentStake, c.currency)} to say this won't happen: ${c.label}. Winner takes ${amount(c.creatorStake + c.opponentStake, c.currency)}.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Take it on',

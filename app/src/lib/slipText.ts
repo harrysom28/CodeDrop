@@ -3,6 +3,8 @@ export interface SlipLeg {
   awayTeam: string;
   market: string;
   selection: string;
+  /** Our own wording, on bets we offer. */
+  label?: string;
   odds: number;
 }
 
